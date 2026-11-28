@@ -1,0 +1,4 @@
+git clone https://github.com/robertodiazc80-momcmi/powershell_Class_T2S2_2026.git "C:\Users\danie\OneDrive - TAFE SA\2026\Semester 2\Term 4\ICTNWK428 - Create Scripts For Networking 2026\PowerShell Git"
+
+
+git pull origin master
