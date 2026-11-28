@@ -55,7 +55,8 @@ $adminPass = ConvertTo-SecureString "Password1" -AsPlainText -Force
 
 Install-ADDSForest -CreateDnsDelegation:$false -DomainMode WinThreshold -DatabasePath C:\Windows\NTDS -DomainName "nwk428pss" -DomainNetbiosName "NWK428PSS" -ForestMode WinThreshold -InstallDns:$true -LogPath C:\Windows\NTDS -NoRebootOnCompletion:$false -SysvolPath C:\Windows\SYSVOL -Force:$true -SafeModeAdministratorPassword $adminPass
 
-# ---------------------------------------------------------
+# ------------------------------------------------------------------------------------------------------------------
+# ------------------------------------------------------------------------------------------------------------------
 
 # $adminPass = Read-Host "Enter DSRM Administrator Password" -AsSecureString
 $adminPass = ConvertTo-SecureString "Password1" -AsPlainText -Force

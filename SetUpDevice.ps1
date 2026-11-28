@@ -126,4 +126,5 @@ Get-NetIPConfiguration -InterfaceAlias "Ethernet0"
 Get-NetIPAddress -AddressFamily IPv4
 
 # ------------------------------------------
+#>
 
