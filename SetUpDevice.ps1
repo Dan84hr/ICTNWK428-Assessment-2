@@ -64,7 +64,6 @@ New-PSSession -ComputerName 192.168.20.102 -Credential Administrator
 # ======================================
 # Set up Win 11
 # ======================================
-
 # other ways to remote in PS Session
 function startPSSession{
     param(
@@ -72,24 +71,13 @@ function startPSSession{
     )
     Enter-PSSession -ComputerName $trgIPAddress -Credential Administrator
 } 
-
 StartPSSession 192.168.20.3
-
 # ----------------------------------------
-
 New-PSSession -ComputerName 192.168.20.3 -Credential Administrator
-
 Get-PSSession
-
-
 Enter-PSSession -Id 2
 Remove-PSSession -Id 2
-
 Exit-PSSession
-
-# Enter-PSSession -Id 2
-# Remove-PSSession -Id 1
-
 # ----------------------------------------
 Get-NetIPAddress -AddressFamily IPv4
 # -----------------------------------------
@@ -116,6 +104,10 @@ get-service -name WINRM
 
 Get-NetIPAddress -AddressFamily IPv4
 
+Get-NetFirewallRule -DisplayGroup "File and Printer Sharing" |
+Where-Object DisplayName -Like "*Echo Request*" |
+Select-Object DisplayName, Enabled, Profile
+
 # Enable admin account, will be disabled by default
 Enable-LocalUser -Name "Administrator"
 $Password = Read-Host "Enter the new Administrator password" -AsSecureString
@@ -123,10 +115,7 @@ Set-LocalUser `
     -Name "Administrator" `
     -Password $Password
 Get-LocalUser -Name Administrator
-
-
 # ------------------------------------------
-
 $ModulePath = "C:\Powershell\PSModules\SystemAdmin"
 if (-not (Test-Path -LiteralPath $ModulePath)) {
     New-Item `
@@ -134,8 +123,6 @@ if (-not (Test-Path -LiteralPath $ModulePath)) {
         -ItemType Directory `
         -Force | Out-Null
 }
-
-
 
 # This could be used to set the IP address of the server    
 <#    New-NetIPAddress `

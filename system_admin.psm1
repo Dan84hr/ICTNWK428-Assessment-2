@@ -299,7 +299,7 @@ function Enter-RemoteConnection {
         return
     }
     # The If (-not) passed so this is domain joined - Continue
-    Write-Host "Client computer is joined to: $($ComputerInfo.Domain)" -ForegroundColor Green
+    Write-Verbose "Client computer is joined to: $($ComputerInfo.Domain)"
 
     # Connect to Domain Controller and check Active Directory
     # The prameter that is passed to this is "$ComputerName = $ComputerInfo.Name"
@@ -316,7 +316,7 @@ function Enter-RemoteConnection {
         } -ArgumentList $ComputerName -ErrorAction Stop
 
         if ($ADComputer) {
-            Write-Host "Computer $ComputerName exists in Active Directory." -ForegroundColor Green
+            Write-Verbose "Computer $ComputerName exists in Active Directory."
         }
         else {
             Write-Host "Computer $ComputerName was not found in Active Directory." -ForegroundColor Red
@@ -327,7 +327,7 @@ function Enter-RemoteConnection {
         Remove-PSSession -Session $DCSession
     }
     catch {
-        Write-Host "Error checking Active Directory: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Verbose "Error checking Active Directory: $($_.Exception.Message)"
         if ($DCSession) {
             # IF there is an error, remove the session
             Remove-PSSession -Session $DCSession
@@ -340,7 +340,7 @@ function Enter-RemoteConnection {
             -ComputerName $TargetIPAddress `
             -Credential $Credential `
             -ErrorAction Stop
-        Write-Host "Remote PowerShell session established successfully." -ForegroundColor Green
+        Write-Verbose "Remote PowerShell session established successfully."
         return $PSSession
     }
     catch {
@@ -348,12 +348,6 @@ function Enter-RemoteConnection {
     }
     # Do we need to now actuall enter the session???
     # Enter-PSSession -session $PSSession
-   
-    <#
-    OR will the code use this?
-    $PSSession = Enter-RemoteConnection -TargetIPAddress "192.168.20.3"
-    Enter-PSSession -Session $PSSession
-    #>
 }
 
 # ----------------------------------------------------------
@@ -639,9 +633,9 @@ function New-ADComputerObjectFromServer {
         -Path $ComputerPath `
         -ErrorAction Stop
         # -SamAccountName $ComputerName `
-        # -----------------------------------------------------
+    # -----------------------------------------------------
 
-    # Add the device to the Domaim (current DC server Domain)
+    # Add the device to the Domaim (current DC Server Domain)
     # -----------------------------------------------------        
     # Retrieve domain information (Locally, from server)
     $DomainName = (Get-ADDomain).DNSRoot
@@ -702,54 +696,527 @@ function New-ADComputerObjectFromServer {
 }
 
 
-# Function - Configure new DHCP services 
+
+# Function - Configure new DHCP services
+#------------------------------------------------------------------
 function New-dhcpService {
-    $networkIp = "192.168.20.0"
-    function get-this-srvrIPAddr{          
-      return ((Get-NetIPAddress -AddressFamily IPv4) | Where-Object {
-            $_.InterfaceAlias -notlike "*Loopback*"
-        }).IPAddress    
+# DHCP network configuration
+    $networkIp = "10.1.1.0"
+    $startRange = "10.1.1.100"
+    $endRange = "10.1.1.200"
+    $subnetMask = "255.255.255.0"
+
+
+    # Function 1 - Retrieve server IP address
+    #------------------------------------------------------------------
+    function Get-ServerIPAddress {
+        $serverIP = Get-NetIPAddress -AddressFamily IPv4 |
+            Where-Object {
+                $_.InterfaceAlias -notlike "*Loopback*" -and
+                $_.IPAddress -notlike "169.254.*"
+            } |
+            Select-Object -First 1 -ExpandProperty IPAddress
+        return $serverIP
     }
-    function get-dhcp-windowsFeature {
+    #------------------------------------------------------------------
+
+    # Function 2 - Install DHCP Windows feature
+    #------------------------------------------------------------------
+    function Get-dhcpWindowsFeature {
         $feature = Get-WindowsFeature -Name DHCP
-        if(-not $feature.Installed -eq $true){
-            Install-WindowsFeature -Name DHCP -IncludeManagementTools -verbose
-            Write-Host "dhcp feature installed" -ForegroundColor Green
-        }    
+        if (-not $feature.Installed) {
+            Install-WindowsFeature -Name DHCP -IncludeManagementTools -ErrorAction Stop
+            Write-Host "DHCP feature installed successfully." -ForegroundColor Green
+        }
+        else {
+            Write-Host "DHCP feature is already installed." -ForegroundColor Yellow
+        }
     }
-    function authorize-this-server {    
-        Add-DhcpServerInDC -dnsname ((Get-ADDomain).InfrastructureMaster) `
-        -IPAddress (get-this-srvrIPAddr)    
+    #------------------------------------------------------------------
+
+    # Function 3 - Authorise DHCP server
+    #------------------------------------------------------------------
+    function Set-ServerAuthorisation {
+        $serverIP = Get-ServerIPAddress
+        $serverName = (Get-ADDomain).InfrastructureMaster
+        # Server name is the FQDN for the server - Build this from server veriables: 'env:Comp' + "ADDomain.DNSRoot"
+        # $serverName = "$($env:COMPUTERNAME).$((Get-ADDomain).DNSRoot)"
+
+<# #Original script, now using 'If' to check if this is already authorised
+        Add-DhcpServerInDC -dnsname $serverName `
+        -IPAddress $serverIP    
     }
-    function set-ipRangesForClients {       
-        Add-DhcpServerv4Scope -Name "ClientIPaddresses" `
-        -StartRange "192.168.20.20" `
-        -EndRange "192.168.20.30" `
-        -SubnetMask "255.255.255.0" `
-        -State Active
+#> 
+        # Verable requiered to check if the srever is already authorised 
+        $authorisedServers = Get-DhcpServerInDC
+        # Run a check to confimr if this is already authorised
+        if (-not ($authorisedServers.DnsName -eq $serverName)) {
+            Add-DhcpServerInDC `
+                -DnsName $serverName `
+                -IPAddress $serverIP `
+                -ErrorAction Stop
+            Write-Host "DHCP server authorised successfully." -ForegroundColor Green
+        }
+        else {
+            Write-Host "DHCP server is already authorised." -ForegroundColor Yellow
+        }
+<#      # Using a more simplefied version of the if statement 
+        if (-not ($authorisedServers | Where-Object {
+            $_.DnsName -eq $serverName
+        })) {
+            # Create Server Authoriseation
+            Add-DhcpServerInDC `
+                -DnsName $serverName `
+                -IPAddress $serverIP `
+                -ErrorAction Stop
+            Write-Host "DHCP server authorised successfully." -ForegroundColor Green
+        }
+        else {
+            Write-Host "DHCP server is already authorised." -ForegroundColor Yellow
+        }
+#>
     }
-    function set-dhcp-client-option{
+    #------------------------------------------------------------------
+
+    # Function - Configure DHCP IP ranges
+    #------------------------------------------------------------------
+    function Set-ipRangesForClients {
+        # Check existing DHCP scopes
+<#
+        $existingScope = Get-DhcpServerv4Scope |
+            Where-Object {
+                $_.ScopeId -eq $networkIp
+            }
+        if (-not $existingScope) {
+#>
+        if (-not (Get-DhcpServerv4Scope -ScopeId $networkIp)) {
+            Add-DhcpServerv4Scope `
+                -Name "ClientIPaddresses" `
+                -StartRange $startRange `
+                -EndRange $endRange `
+                -SubnetMask $subnetMask `
+                -State Active
+            Write-Host "DHCP IP scope created successfully." -ForegroundColor Green
+        }
+        else {
+            Write-Host "DHCP scope already exists." -ForegroundColor Yellow
+        }
+    }
+    #------------------------------------------------------------------
+
+    # Function 5 - Configure DHCP client options
+    #------------------------------------------------------------------
+    function Set-dhcpClientOption {
         Set-DhcpServerv4OptionValue `
-        -ScopeId $networkIp `       
-        -DnsServer $(get-this-srvrIPAddr) `
-        -dnsDomain ((Get-ADForest).RootDomain)
+            -ScopeId $networkIp `
+            -DnsServer (Get-ServerIPAddress) `
+            -DnsDomain (Get-ADForest).RootDomain `
+            -ErrorAction Stop
+        Write-Host "DHCP client options configured successfully." -ForegroundColor Green
     }
-    # Call 1st Function
-    write-host "Running install windows feature"
-    get-dhcp-windowsFeature
-    # Call 2nd Function
-    write-host "Running authorize"
-    authorize-this-server
-    # Call 3rd Function
-    write-host "Running ipranges"
-    set-ipranges-forClients
-    # Call 4th Function
-    write-host "Running client option"
-    set-dhcp-client-option
-    # Call 5th Function
-    write-host "restarting"
-    Restart-Service dhcp
+    #------------------------------------------------------------------
+
+    # Call functions in order
+    #------------------------------------------------------------------
+    Write-Host "DHCP feature installation."
+    Get-dhcpWindowsFeature
+    Write-Host "DHCP server authorisation."
+    Set-ServerAuthorisation
+    Write-Host "Configuring DHCP IP ranges."
+    Set-ipRangesForClients
+    Write-Host "Configuring DHCP client options."
+    Set-dhcpClientOption
+    Write-Host "Checking DHCP Server service. `nRestarting DHCP Server service."
+    Restart-Service -Name DHCPServer #-verbose
+    $service = Get-Service |
+        Where-Object { $_.DisplayName -eq "DHCP Server" }
+    if ($service.Status -ne "Running") {
+        Start-Service -Name $service.Name
+    }
+    Get-Service -Name DHCPServer
+    Write-Host "DHCP configuration completed." -ForegroundColor Green
+    #------------------------------------------------------------------
+
+# END of Function 
 }
+# Call with this - "New-dhcpService"
+
+
+
+
+# Function - Get the to 10 system errors for a remote device usign remote PowerShell session
+function Get-TopTenSystemErrorsRemote {
+    param(
+        [string]$TargetIPAddress = "localhost" # Possibly also use the loopback - IP: 127.0.0.1
+    )
+    # Initialise PSSession - set to null to help with errors
+    $PSSession = $null
+<#
+    # Validate target is localhost or a valid IPv4 address
+    if ($TargetIPAddress -ne "localhost") {
+        $IPAddressObject = $null
+        if (
+            -not [System.Net.IPAddress]::TryParse(
+                $TargetIPAddress,
+                [ref]$IPAddressObject
+            ) -or
+            $IPAddressObject.AddressFamily -ne
+                [System.Net.Sockets.AddressFamily]::InterNetwork
+        ) {
+            Write-Host "Invalid target. Please provide a valid IPv4 address or localhost." `
+                -ForegroundColor Red
+            return
+        }
+    }
+#>
+    # This could possibly use the function from module "Enter-RemoteConnection"
+    # $PSSession = Enter-RemoteConnection $TargetIPAddress
+
+    # For now configuring to create the PSSession here
+    $Credential = Get-Credential -Credential Administrator
+
+    # Try a remote PowerShell session
+    try {
+        $PSSession = New-PSSession -ComputerName $TargetIPAddress -Credential $Credential -ErrorAction Stop
+        # Check to make sure the PSSession was established
+        if (-not $PSSession) {
+            Write-Host "Unable to establish remote session. Exiting function." `
+                -ForegroundColor Red
+            return
+        }
+        # Create and register the scheduled task on the target computer
+        Invoke-Command -Session $PSSession -ScriptBlock {
+            try {
+                # Define local log paths
+                # -----------------------------------------
+                $LogDirectory = "C:\Powershell\Logs"
+                $LogsFile = "TopTenSystemErrors.txt"
+                $FullLogsPath = Join-Path $LogDirectory $LogsFile
+                # -----------------------------------------
+
+                # Check whether destination folder exists locally
+                # -----------------------------------------
+                if (Test-Path -LiteralPath $LogDirectory -PathType Container) {
+                    Write-Verbose "Logs directory already exists locally."
+                }
+                else {
+                    New-Item -Path $LogDirectory -ItemType Directory -Force |
+                        Out-Null
+
+                    Write-Verbose "Logs directory created locally."
+                }
+                # -----------------------------------------
+
+                # Retrieve the last 10 system errors from Event Viewer
+                # -----------------------------------------
+                $SystemErrors = Get-WinEvent `
+                        -FilterHashtable @{
+                            LogName = 'System'
+                            Level   = 2
+                        } `
+                        -ErrorAction Stop |
+                        Sort-Object TimeCreated -Descending |
+                        Select-Object -First 10 `
+                            TimeCreated,
+                            ProviderName,
+                            Id,
+                            LevelDisplayName,
+                            Message
+
+                if (-not $SystemErrors) {
+                    Write-Warning "No system errors were found on $TargetIPAddress."
+                    return
+                }
+                # Export results to local text file
+                # -----------------------------------------
+                $SystemErrors |
+                    Format-Table -Wrap -AutoSize |
+                    Out-String -Width 200 |
+                    Set-Content -Path $FullLogsPath -ErrorAction Stop
+
+                Write-Host "System errors exported to $FullLogsPath" -ForegroundColor Green
+            }
+            catch {
+                Write-Error "Unable to retrieve or export system errors. $($_.Exception.Message)"
+            }
+        }
+    }
+    Catch {
+        Write-Error "Unable to retrieve or export system errors. $($_.Exception.Message)"
+    }
+    finally {
+    # Remove the remote PowerShell session
+        if ($PSSession) {
+            Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+        }
+    }
+# END of Function
+}
+# Call with - Execute function using target computer IP address
+# Get-TopTenSystemErrorsRemote -TargetIPAddress "192.168.20.102"
+
+
+# Function - Deploy disk cleanUp Task - for remote device (remote PowerShell session0, default to local host
+function New-DiskCleanupTask {
+    param(
+        [string]$TargetIPAddress = "localhost" # Possibly also use the loopback - IP: 127.0.0.1
+    )
+    # Initialise PSSession - set to null to help with errors
+    $PSSession = $null
+<#
+    # Validate target is localhost or a valid IPv4 address
+    if ($TargetIPAddress -ne "localhost") {
+        $IPAddressObject = $null
+        if (
+            -not [System.Net.IPAddress]::TryParse(
+                $TargetIPAddress,
+                [ref]$IPAddressObject
+            ) -or
+            $IPAddressObject.AddressFamily -ne
+                [System.Net.Sockets.AddressFamily]::InterNetwork
+        ) {
+            Write-Host "Invalid target. Please provide a valid IPv4 address or localhost." `
+                -ForegroundColor Red
+            return
+        }
+    }
+#>
+    # This could possibly use the function from module "Enter-RemoteConnection"
+    # $PSSession = Enter-RemoteConnection $TargetIPAddress
+
+    # For now configuring to create the PSSession here
+    $Credential = Get-Credential -Credential Administrator
+
+    # Try a remote PowerShell session
+    try {
+        $PSSession = New-PSSession -ComputerName $TargetIPAddress -Credential $Credential -ErrorAction Stop
+        # Check to make sure the PSSession was established
+        if (-not $PSSession) {
+            Write-Host "Unable to establish remote session. Exiting function." `
+                -ForegroundColor Red
+            return
+        }
+        # Create and register the scheduled task on the target computer
+        Invoke-Command -Session $PSSession -ScriptBlock {
+        # Invoke-Command -ComputerName $TargetIPAddress -ScriptBlock {
+
+            # Scheduled task action - Execute Disk Cleanup
+            $actionToBePerformed = New-ScheduledTaskAction `
+                -Execute "cleanmgr.exe" `
+                -Argument "/sagerun:1"
+            # Schedule task to run every day at 6:00 AM
+            $taskTrigger = New-ScheduledTaskTrigger `
+                -Daily -At "6:00AM"
+            # Run task using SYSTEM account with highest privileges
+            $taskPrincipal = New-ScheduledTaskPrincipal `
+                -UserId "SYSTEM" `
+                -RunLevel Highest
+            # Create the scheduled task
+            $task = New-ScheduledTask `
+                -Action $actionToBePerformed `
+                -Trigger $taskTrigger `
+                -Principal $taskPrincipal
+            # Register the scheduled task
+            Register-ScheduledTask `
+                -TaskName "Daily Disk Cleanup" `
+                -InputObject $task `
+                -Force `
+                -ErrorAction Stop
+            Write-Host "Disk Cleanup task successfully registered on $env:COMPUTERNAME" `
+                -ForegroundColor Green
+        } -ErrorAction Stop
+    }
+    catch {
+        Write-Host "Error creating or registering Disk Cleanup task: $($_.Exception.Message)" `
+            -ForegroundColor Red
+    }
+    finally {
+        # Close Remote PowerShell Session
+        if ($PSSession) {
+            Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+            Write-Verbose "Remote PowerShell session closed."
+        }
+    }
+# END of Function
+}
+# Call with - Execute function using target computer IP address
+# New-DiskCleanupTask    # or 
+# New-DiskCleanupTask  -TargetIPAddress "192.168.20.102"
+
+
+
+function Deploy-MickAndMacksDriveGPO {
+
+# Define GPO name
+$gpoName = "Map Mick And Macks Shared Drive"
+
+# Create GPO
+New-GPO -Name $gpoName `
+    -Comment "Maps the Mick and Macks shared folder to drive S"
+
+# Link GPO to the required OU
+New-GPLink -Name $gpoName `
+    -Target "OU=HR,$((Get-ADDomain).DistinguishedName)"
+
+}
+<#
+Change OU=HR to the appropriate OU if your domain users are located elsewhere.
+
+Deploy the logon script
+Copy the PowerShell script into your domain SYSVOL scripts directory:
+\\YOURDOMAIN\SYSVOL\YOURDOMAIN\scripts\Map-MickAndMacksDrive.ps1
+
+#---------------------------------------
+
+Then configure the GPO:
+1. Open gpmc.msc.
+2. Find Map Mick And Macks Shared Drive.
+3. Right-click and select Edit.
+4. Navigate to:
+   
+   User Configuration → Policies → Windows Settings → Scripts (Logon/Logoff)
+5. Open Logon.
+6. Select PowerShell Scripts.
+7. Click Add and select Map-MickAndMacksDrive.ps1.
+8. Apply the changes.
+
+#----------------------------------------------------------------------------
+
+Test the mapping
+On a domain-joined client computer:
+gpupdate /force
+#>
+<#   # This is a more risk untested script to have PowerShell complete the whole task
+function New-MickAndMacksSDriveGPO {
+    # Define configuration
+    # -----------------------------------------
+    $GPOName = "Map Mick And Macks Shared Drive"
+    $Username = "Administrator"
+    $LocalScript = "C:\Powershell\PSScripts\Map_SDrive_MickandMacks.ps1"
+
+    # Import required modules
+    # -----------------------------------------
+    Import-Module GroupPolicy -ErrorAction Stop
+    Import-Module ActiveDirectory -ErrorAction Stop
+
+    # Get domain information
+    # -----------------------------------------
+    $Domain = Get-ADDomain -ErrorAction Stop
+    $DomainDistName = $Domain.DistinguishedName
+    $DomainName = $Domain.DNSRoot
+
+    # Check mapping script exists
+    # -----------------------------------------
+    if (-not (Test-Path -LiteralPath $LocalScript)) {
+        throw "Mapping script not found: $LocalScript"
+    }
+
+    # Create GPO if it doesn't exist
+    # -----------------------------------------
+    $GPO = Get-GPO -Name $GPOName -ErrorAction SilentlyContinue
+    if (-not $GPO) {
+
+        $GPO = New-GPO -Name $GPOName `
+            -Comment "Maps mickandmacks_share to drive S"
+    }
+
+    # Link GPO to domain root
+    # -----------------------------------------
+    $ExistingLink = Get-GPInheritance `
+        -Target $DomainDistName
+    if ($ExistingLink.GpoLinks.DisplayName -notcontains $GPOName) {
+        New-GPLink -Name $GPOName `
+            -Target $DomainDistName
+    }
+
+    # Configure security filtering
+    # -----------------------------------------
+    # Remove default Authenticated Users
+    Set-GPPermission -Name $GPOName `
+        -TargetName "Authenticated Users" `
+        -TargetType Group `
+        -PermissionLevel None
+    # Grant selected user permission
+    Set-GPPermission -Name $GPOName `
+        -TargetName $Username `
+        -TargetType User `
+        -PermissionLevel GpoApply
+
+    # Define SYSVOL paths
+    # -----------------------------------------
+    $GPOGuid = "{$($GPO.Id)}"
+    $GPOPath = "\\$DomainName\SYSVOL\$DomainName\Policies\$GPOGuid"
+    $ScriptFolder = Join-Path $GPOPath "User\Scripts"
+    $LogonFolder = Join-Path $ScriptFolder "Logon"
+    # Create Logon directory
+    New-Item -Path $LogonFolder `
+        -ItemType Directory -Force | Out-Null
+
+    # Copy PowerShell script to SYSVOL
+    # -----------------------------------------
+    Copy-Item -Path $LocalScript `
+        -Destination $LogonFolder `
+        -Force
+
+    # Configure PowerShell logon script
+    # -----------------------------------------
+    $PSIniPath = Join-Path $ScriptFolder "psscripts.ini"
+    $PSIniContent = @"
+[Logon]
+0CmdLine=Map_SDrive_MickandMacks.ps1
+0Parameters=
+"@
+
+    Set-Content -Path $PSIniPath `
+        -Value $PSIniContent `
+        -Encoding Unicode
+
+    # Register Group Policy script extension
+    # -----------------------------------------
+    $GPOADPath = "CN=$GPOGuid,CN=Policies,CN=System,$DomainDistName"
+    $ScriptCSE = "{42B5FAAE-6536-11D2-AE5A-0000F87571E3}"
+    $ScriptTool = "{40B66650-4972-11D1-A7CA-0000F87571E3}"
+    $GPOADObject = Get-ADObject -Identity $GPOADPath `
+        -Properties gPCUserExtensionNames, versionNumber
+    $Extension = "[$ScriptCSE$ScriptTool]"
+
+    if ($GPOADObject.gPCUserExtensionNames -notlike "*$ScriptTool*") {
+
+        $NewExtensions = $GPOADObject.gPCUserExtensionNames + $Extension
+
+        Set-ADObject -Identity $GPOADPath `
+            -Replace @{gPCUserExtensionNames = $NewExtensions}
+    }
+    # Update GPO version
+    # -----------------------------------------
+    $NewVersion = [int]$GPOADObject.versionNumber + 65536
+    Set-ADObject -Identity $GPOADPath `
+        -Replace @{versionNumber = $NewVersion}
+    $GPTIniPath = Join-Path $GPOPath "gpt.ini"
+    $GPTContent = Get-Content -Path $GPTIniPath
+    $GPTContent = $GPTContent -replace `
+        '^Version=.*$', "Version=$NewVersion"
+    Set-Content -Path $GPTIniPath `
+        -Value $GPTContent `
+        -Encoding ASCII
+
+        # Display deployment information
+    # -----------------------------------------
+    Write-Host "`nGPO deployment completed." -ForegroundColor Green
+
+    Write-Host "GPO Name: $GPOName"
+    Write-Host "Domain: $DomainName"
+    Write-Host "GPO Target: Domain Root"
+    Write-Host "Security Filter: $Username"
+    Write-Host "Script: $LocalScript"
+    Write-Host "Network Drive: S:"
+    Write-Host "Shared Folder: \\Server1\mickandmacks_share"
+
+}
+#>
+
+
+
 
 
 Export-ModuleMember -Function @(
@@ -761,9 +1228,10 @@ Export-ModuleMember -Function @(
     'New-ADUserFromCSV',
     'New-ADComputerObjectFromServer',
     'New-dhcpService',
-    'Get-XXX',
-    'Get-XXX',
-    'Get-XXX'
+    'New-dhcpService',
+    'Get-TopTenSystemErrorsRemote',
+    'New-DiskCleanupTask',
+    'New-MickAndMacksSDriveGPO'
 
 #    'New-ADComputerObjectFromClient', # Not required for assignment 
 )
