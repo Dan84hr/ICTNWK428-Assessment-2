@@ -2,7 +2,7 @@
 # Set up Server1
 # ======================================
 
-Get-NetIPAddress -AddressFamily IPv4
+# Get-NetIPAddress -AddressFamily IPv4
 
 # This could be used to set the IP address of the server    
 <#    New-NetIPAddress `
@@ -44,12 +44,20 @@ get-service -name WINRM
 
 #---------
 
+$ModulePath = "C:\Powershell\PSModules\SystemAdmin"
+if (-not (Test-Path -LiteralPath $ModulePath)) {
+    New-Item `
+        -Path $ModulePath `
+        -ItemType Directory `
+        -Force | Out-Null
+}
+
 Get-NetFirewallRule -DisplayGroup "File and Printer Sharing" |
 Where-Object DisplayName -Like "*Echo Request*" |
 Select-Object DisplayName, Enabled, Profile
 
-# ------------------------------------------
-# ------------------------------------------
+# ------------------------------------------------------------------------------------
+# ------------------------------------------------------------------------------------
 
 New-PSSession -ComputerName 192.168.20.102 -Credential Administrator
 
@@ -108,6 +116,17 @@ get-service -name WINRM
 
 
 Get-NetIPAddress -AddressFamily IPv4
+
+# ------------------------------------------
+
+$ModulePath = "C:\Powershell\PSModules\SystemAdmin"
+if (-not (Test-Path -LiteralPath $ModulePath)) {
+    New-Item `
+        -Path $ModulePath `
+        -ItemType Directory `
+        -Force | Out-Null
+}
+
 
 
 # This could be used to set the IP address of the server    
