@@ -114,8 +114,16 @@ restart-service WINRM
 
 get-service -name WINRM
 
-
 Get-NetIPAddress -AddressFamily IPv4
+
+# Enable admin account, will be disabled by default
+Enable-LocalUser -Name "Administrator"
+$Password = Read-Host "Enter the new Administrator password" -AsSecureString
+Set-LocalUser `
+    -Name "Administrator" `
+    -Password $Password
+Get-LocalUser -Name Administrator
+
 
 # ------------------------------------------
 

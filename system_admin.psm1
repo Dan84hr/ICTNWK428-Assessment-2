@@ -81,7 +81,7 @@ function Write-ServerLog {
 
 # Function 2 - Promote Domian controller 
 # dmmicksandmacks.local
-function Install-DomainController {
+function New-DomainController {
     # Variables for Server configuration
     $ServerIP = "192.168.20.3"
     $InterfaceAlias = "Ethernet0"
@@ -276,6 +276,8 @@ function Install-DomainController {
 
 # Function to establish a PowerShell remote session 
 # Function check for device joined to domain and is added to domain in ADUC
+
+# $PSSession = Enter-RemoteConnection -TargetIPAddress "192.168.20.X"
 function Enter-RemoteConnection {
     param(
         [string]$TargetIPAddress
@@ -354,6 +356,9 @@ function Enter-RemoteConnection {
     #>
 }
 
+# ----------------------------------------------------------
+#     Active directory functions - Adding OU's and Users
+# ----------------------------------------------------------
 
 # Generic function to test If OU exists
 function Test-ADOU {
@@ -423,7 +428,6 @@ function New-ADUserAccount{
     [string] $accountOUName,
     [string] $newOUDescription
     )
-
     $userfullname = "$($newADUserFirstname) $($newADUserLastname)" 
     $samaccountname = "$($newADUserFirstname).$($newADUserLastname)"
 
@@ -463,7 +467,7 @@ function New-ADUserAccount{
 # Import CSV file containing new OU details - to hastable and the test/Create OU's
 # -----------------------------------------
 # Fuction uses CSV to Test/Create OU's
-function Import-ADOUFromCSV {
+function New-ADOUFromCSV {
         param(
         [string]$CSVPath = "C:\adusers.csv"
     )
@@ -497,17 +501,16 @@ function Import-ADOUFromCSV {
     }
 }
 
-
 # Import CSV file containing new AD User details
 # -----------------------------------------
-function Import-ADUserFromCSV 
+function New-ADUserFromCSV 
 {
     param(
         [string]$CSVPath = "C:\adusers.csv"
     )
     Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
     # Import CSV file
-    $AllOUsToBeAdded = @(
+    $AllADUsersToBeAdded = @(
                         Import-Csv -LiteralPath $CSVPath -ErrorAction Stop
                     )
     # Establish remote PowerShell session
@@ -538,12 +541,12 @@ function Import-ADUserFromCSV
     Remove-PSSession -Session $PSSession
 }
 
-
-
+<#
+## *** This was created but is not require dfor the Assessment!!! *** ###
+#-------------------------------------------------------------------------
 # Function to create a new computer object in Active Directory
 # Running from a client so will invoke the commands
-
-function New-ADComputerObject {
+function New-ADComputerObjectFromClient {
     param(
         [System.Management.Automation.Runspaces.PSSession]$PSSession,
         [string]$ComputerName,
@@ -570,30 +573,197 @@ function New-ADComputerObject {
 }
 
 # This will be called with this and need a PSSession
-New-ADComputerObject `
+New-ADComputerObjectFromClientt `
     -PSSession $PSSession `
     -ComputerName "ClientPC01" `
     -SamAccountName "W11Client1"
 
+$PSSession = Enter-RemoteConnection -TargetIPAddress "192.168.20.3"
+#>
+# Function to create a new computer object in Active Directory
+# Running from the server (Domain Controller) and invoking commands on the client
+
+function New-ADComputerObjectFromServer {
+    param(
+        [System.Management.Automation.Runspaces.PSSession]$PSSession,
+        [Parameter(Mandatory = $true)]
+        [string]$ClientIPAddress,
+        [string]$ComputerOU = "CN=Computers"
+        # default OU(CN) for computer location, if not specify an OU when calling
+    )
+
+    # Establish PSSession to the client
+    # -----------------------------------------------------
+    # Check whether a valid PSSession was supplied
+    if (
+        -not $PSSession -or
+        $PSSession.State -ne "Opened" -or
+        $PSSession.ComputerName -ne $ClientIPAddress
+    ) {
+        # Search for an existing session to the correct client IP address = $ClientIPAddress
+        $PSSession = Get-PSSession | Where-Object {
+            $_.ComputerName -eq $ClientIPAddress -and
+            $_.State -eq "Opened"
+        } | Select-Object -First 1
+        # Create a new session if one does not already exist
+        if (-not $PSSession) {
+            $PSSession = New-PSSession `
+                -ComputerName $ClientIPAddress `
+                -Credential (Get-Credential -Credential Administrator) `
+                -ErrorAction Stop
+        }
+    }
+    # -----------------------------------------------------
+
+    # Create computer object in Active Directory (locally, on the server)
+    # -----------------------------------------------------
+    # Get the domain distinguished name, from the DC server (local)
+    $DomainDistinguishedName = (Get-ADDomain).DistinguishedName
+    # Build the computer object's distinguished name
+    $ComputerPath = "$ComputerOU,$DomainDistinguishedName"
+
+    # Retrieve (PSSession) the computer name from the client, store as a veriable
+    $ComputerName = Invoke-Command -Session $PSSession -ScriptBlock {
+        (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).Name
+    }
+    # Check that the computer name was successfully retrieved (not null or WhiteSpace)
+    if ([string]::IsNullOrWhiteSpace($ComputerName)) {
+        Write-Host "Unable to retrieve the client computer name." -ForegroundColor Red
+        Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+        return
+    }
+
+    # Create computer object in Active Directory, using verable obtianed above
+    New-ADComputer `
+        -Name $ComputerName `
+        -Path $ComputerPath `
+        -ErrorAction Stop
+        # -SamAccountName $ComputerName `
+        # -----------------------------------------------------
+
+    # Add the device to the Domaim (current DC server Domain)
+    # -----------------------------------------------------        
+    # Retrieve domain information (Locally, from server)
+    $DomainName = (Get-ADDomain).DNSRoot
+    # Workstation (target device) Admin creds
+    # $WSCredential = Get-Credential -Credential Administrator
+    $DomainCredential = Get-Credential `
+        -UserName "$((Get-ADDomain).NetBIOSName)\Administrator"
+        # Add the device to the Domain ( Remote PSSession to client)
+ 
+    # Add the device to the domain (remote PSSession to client)
+    Invoke-Command -Session $PSSession -ScriptBlock {
+        param(
+            [string]$DomainName,
+            [System.Management.Automation.PSCredential]$DomainCredential
+        )
+        Add-Computer `
+            -DomainName $DomainName `
+            -Credential $DomainCredential `
+            -ErrorAction Stop `
+            -Restart
+    } -ArgumentList $DomainName, $DomainCredential -ErrorAction Stop
+
+    # Remove the old PowerShell session
+    Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+    # -----------------------------------------------------
+
+    # Wait for the client to restart and become available
+    # Test to confirm the client as retarted
+    # -----------------------------------------------------
+    $Timeout = 300 # 5 minutes
+    $Timer = [System.Diagnostics.Stopwatch]::StartNew()
+    $ClientOnline = $false
+    do {
+        Start-Sleep -Seconds 20
+        # Check whether the client is responding to PowerShell Remoting
+        try {
+            $ClientOnline = Test-WSMan `
+                -ComputerName $ClientIPAddress `
+                -ErrorAction Stop
+            if ($ClientOnline) {
+                Write-Host "Client has restarted and WinRM is responding!" -ForegroundColor Green
+                break
+            }
+        }
+        catch {
+            $ClientOnline = $false
+        }
+        Write-Host "Client is still restarting..." -ForegroundColor Yellow
+    } while ($Timer.Elapsed.TotalSeconds -lt $Timeout)
+    $Timer.Stop()
+    # Check whether the client has returned online
+    if (-not $ClientOnline) {
+        Write-Host "Client did not become available within 5 minutes." -ForegroundColor Red
+        return
+    }
+    # -----------------------------------------------------
+# END - of function 
+}
 
 
-
-
-
-
+# Function - Configure new DHCP services 
+function New-dhcpService {
+    $networkIp = "192.168.20.0"
+    function get-this-srvrIPAddr{          
+      return ((Get-NetIPAddress -AddressFamily IPv4) | Where-Object {
+            $_.InterfaceAlias -notlike "*Loopback*"
+        }).IPAddress    
+    }
+    function get-dhcp-windowsFeature {
+        $feature = Get-WindowsFeature -Name DHCP
+        if(-not $feature.Installed -eq $true){
+            Install-WindowsFeature -Name DHCP -IncludeManagementTools -verbose
+            Write-Host "dhcp feature installed" -ForegroundColor Green
+        }    
+    }
+    function authorize-this-server {    
+        Add-DhcpServerInDC -dnsname ((Get-ADDomain).InfrastructureMaster) `
+        -IPAddress (get-this-srvrIPAddr)    
+    }
+    function set-ipRangesForClients {       
+        Add-DhcpServerv4Scope -Name "ClientIPaddresses" `
+        -StartRange "192.168.20.20" `
+        -EndRange "192.168.20.30" `
+        -SubnetMask "255.255.255.0" `
+        -State Active
+    }
+    function set-dhcp-client-option{
+        Set-DhcpServerv4OptionValue `
+        -ScopeId $networkIp `       
+        -DnsServer $(get-this-srvrIPAddr) `
+        -dnsDomain ((Get-ADForest).RootDomain)
+    }
+    # Call 1st Function
+    write-host "Running install windows feature"
+    get-dhcp-windowsFeature
+    # Call 2nd Function
+    write-host "Running authorize"
+    authorize-this-server
+    # Call 3rd Function
+    write-host "Running ipranges"
+    set-ipranges-forClients
+    # Call 4th Function
+    write-host "Running client option"
+    set-dhcp-client-option
+    # Call 5th Function
+    write-host "restarting"
+    Restart-Service dhcp
+}
 
 
 Export-ModuleMember -Function @(
     'Install-SystemAdminModule',
     'Write-ServerLog', 
-    'Get-OperatingSystemInfo',
+    'Install-DomainController',
     'Enter-RemoteConnection',
-    'New-ADComputerObject',
-    'Get-XXX',
-    'Get-XXX',
-    'Import-ADOUFromCSV',
-    'Import-ADUserFromCSV',
+    'New-ADOUFromCSV',
+    'New-ADUserFromCSV',
+    'New-ADComputerObjectFromServer',
+    'New-dhcpService',
     'Get-XXX',
     'Get-XXX',
     'Get-XXX'
+
+#    'New-ADComputerObjectFromClient', # Not required for assignment 
 )
