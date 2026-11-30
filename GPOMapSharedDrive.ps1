@@ -1,4 +1,4 @@
-
+<#
 
 Get-Module -ListAvailable GroupPolicy, ActiveDirectory
 Import-Module GroupPolicy
@@ -22,7 +22,48 @@ New-GPLink -Name $gpoName `
 Get-GPO -Name "Map Mick And Macks Shared Drive"
 Get-GPInheritance -Target "CN=Users,$((Get-ADDomain).DistinguishedName)"
 
+#>
+function Deploy-MickAndMacksDriveGPO {
 
+# Define GPO name
+$gpoName = "Map Mick And Macks Shared Drive"
+
+# Create GPO
+New-GPO -Name $gpoName `
+    -Comment "Maps the Mick and Macks shared folder to drive S"
+
+# Link GPO to the required OU
+New-GPLink -Name $gpoName `
+    -Target "OU=HR,$((Get-ADDomain).DistinguishedName)"
+
+}
+<#
+Change OU=HR to the appropriate OU if your domain users are located elsewhere.
+
+Deploy the logon script
+Copy the PowerShell script into your domain SYSVOL scripts directory:
+\\YOURDOMAIN\SYSVOL\YOURDOMAIN\scripts\Map-MickAndMacksDrive.ps1
+
+#---------------------------------------
+
+Then configure the GPO:
+1. Open gpmc.msc.
+2. Find Map Mick And Macks Shared Drive.
+3. Right-click and select Edit.
+4. Navigate to:
+   
+   User Configuration → Policies → Windows Settings → Scripts (Logon/Logoff)
+5. Open Logon.
+6. Select PowerShell Scripts.
+7. Click Add and select Map-MickAndMacksDrive.ps1.
+8. Apply the changes.
+
+#----------------------------------------------------------------------------
+
+Test the mapping
+On a domain-joined client computer:
+gpupdate /force
+#>
 
 
 

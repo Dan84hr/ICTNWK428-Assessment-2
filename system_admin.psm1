@@ -1,19 +1,97 @@
 
-# Function 1 - Record Server logs
+# Function to write server logs, invoked from the client and uses and PSSession(for the target server) and the message you need to log
 function Write-ServerLog {
-    param (
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.Runspaces.PSSession]$PSSession,
         [Parameter(Mandatory)]
         [string]$Message
     )
- 
-    $LogFile = "C:\Logs\ServerActivityLog.txt"
-    # Get the current date and time.
-    $DateTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    # Create the log entry.
-    $LogEntry = "$DateTime - `"$Message`""
-    # Write the entry to the log file.
-    Add-Content -Path $LogFile -Value $LogEntry
+    # Check folder paths and files then write the log entires to the serve
+    # Testing Invoke session with not passing argumnet $Message - try using "$using:Message"
+    Invoke-Command -Session $PSSession -ScriptBlock {
+        try {
+            # Define local log paths
+            # Assessmetn requirement did not define a file path - "C:\Powershell\Logs\ServerActivityLog.txt" 
+            # -----------------------------------------
+            $LogDirectory = "C:\Powershell\Logs"
+            $LogsFile = "ServerActivityLog.txt"
+            $FullLogsPath = Join-Path $LogDirectory $LogsFile
+            # Check whether destination folder exists locally
+            # -----------------------------------------
+            if (Test-Path -LiteralPath $LogDirectory -PathType Container) {
+                Write-Verbose "Logs directory already exists locally."
+            }
+            else {
+                New-Item -Path $LogDirectory -ItemType Directory -Force |
+                    Out-Null
+                Write-Verbose "Logs directory created locally."
+            }
+            # -----------------------------------------
+            # Get the current date and time.
+            $DateTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+            # Create the log entry.
+            # Testing to not pass the variable but instead use "$using:Variable"
+            $LogEntry = "$DateTime - $using:Message"
+            # Write the entry to the log file.
+            Add-Content -Path $FullLogsPath -Value $LogEntry
+        }
+        catch {
+            Write-Error "Unable to write server log: $($_.Exception.Message)"
+        }
+    }
 }
+# Call with - Execute function using required variables: -PSSession $PSSession -Message
+# Write-ServerLog -PSSession $PSSession -Message $Message
+
+#------------------------------------------------------------------------------------------------------------------------------------
+
+
+# Function - Test function to use "ExecuteOnServer.psm1" and the record this with Function "Write-ServerLog" 
+function Test-ServerLog {
+    param(
+        [Parameter(Mandatory)]
+        [string]$ServerIP
+    )
+    # Import required modules
+    Import-Module "C:\Powershell\PSModules\ExecuteOnServer\ExecuteOnServer.psm1" -Force
+    Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
+ 
+    # Get the client computer name BEFORE connecting
+    $ClientName = (Get-CimInstance -ClassName Win32_ComputerSystem).Name
+    try {
+        # Connect to the server - This will return a PSSession
+        $PSSession = connect-to-computer -ServerIP $ServerIP
+        # invoke command to get device name from remote connection device
+        $RemoteDeviceName = Invoke-Command -Session $PSSession -ScriptBlock {
+            (Get-CimInstance -ClassName Win32_ComputerSystem).Name
+        }
+        # build the message
+        $message = "The Client: $ClientName has connect to the target device: $RemoteDeviceName" 
+        write-host $message
+        # Use Server log function to record the activity on the server
+        Write-ServerLog -PSSession $PSSession -Message $Message -ErrorAction stop
+        # Confirmation logs are completed
+        Write-Host "Server Logs have been recorded" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "An error occurred: $($_.Exception.Message)" -ForegroundColor Red
+    }
+    finally {
+        # Close the remote session if one was established
+        if ($PSSession) {
+            Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+        }
+    }
+# End - of function 
+}
+# Call with - Execute function using target Server IP address
+# Test-ServerLog -ServerIP "192.168.20.3"
+
+
+#------------------------------------------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
+
 
 # Function 2 - Promote Domian controller 
 # dmmicksandmacks.local
@@ -204,11 +282,15 @@ function New-DomainController {
         Write-Host "Server did not respond within 5 minutes." -ForegroundColor Red
         return
     }
+# END - of function 
 }
-    # -----------------------------------------
 
 
-# ---------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
+
+
+
 
 # Function to establish a PowerShell remote session 
 # Function check for device joined to domain and is added to domain in ADUC
@@ -285,6 +367,9 @@ function Enter-RemoteConnection {
     # Do we need to now actuall enter the session???
     # Enter-PSSession -session $PSSession
 }
+# Call with - Execute function using target Server IP address
+# Enter-RemoteConnection -TargetIPAddress "192.168.20.3"
+
 
 # ----------------------------------------------------------
 #     Active directory functions - Adding OU's and Users
@@ -399,7 +484,7 @@ function New-ADUserAccount{
 # Fuction uses CSV to Test/Create OU's
 function New-ADOUFromCSV {
         param(
-        [string]$CSVPath = "C:\adusers.csv"
+        [string]$CSVPath = "C:\Powershell\CSV\adusers.csv"
     )
     Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
      # Import CSV file containing new OU details
@@ -436,7 +521,7 @@ function New-ADOUFromCSV {
 function New-ADUserFromCSV 
 {
     param(
-        [string]$CSVPath = "C:\adusers.csv"
+        [string]$CSVPath = "C:\Powershell\CSV\adusers.csv"
     )
     Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
     # Import CSV file
@@ -470,6 +555,11 @@ function New-ADUserFromCSV
     # Close remote PowerShell session
     Remove-PSSession -Session $PSSession
 }
+
+#------------------------------------------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
+
+
 
 <#
 ## *** This was created but is not require dfor the Assessment!!! *** ###
@@ -512,6 +602,11 @@ $PSSession = Enter-RemoteConnection -TargetIPAddress "192.168.20.3"
 #>
 # Function to create a new computer object in Active Directory
 # Running from the server (Domain Controller) and invoking commands on the client
+
+#------------------------------------------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
+
+
 
 function New-ADComputerObjectFromServer {
     param(
@@ -778,6 +873,9 @@ function New-DhcpService {
 # Call with this - "New-dhcpService"
 
 
+#------------------------------------------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
+
 
 
 # Function - Get the to 10 system errors for a remote device usign remote PowerShell session
@@ -893,6 +991,11 @@ function Get-TopTenSystemErrorsRemote {
 # Get-TopTenSystemErrorsRemote -TargetIPAddress "192.168.20.102"
 
 
+#------------------------------------------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
+
+
+
 # Function - Deploy disk cleanUp Task - for remote device (remote PowerShell session0, default to local host
 function New-DiskCleanupTask {
     param(
@@ -979,6 +1082,10 @@ function New-DiskCleanupTask {
 # Call with - Execute function using target computer IP address
 # New-DiskCleanupTask    # or 
 # New-DiskCleanupTask  -TargetIPAddress "192.168.20.102"
+
+
+#------------------------------------------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------------------------------------------
 
 
 
@@ -1224,15 +1331,15 @@ function Install-SystemAdminModule {
 
 
 
-
-
-# function provided from assessment material 
+<#
+# This function was supplied, in Assessment 2, for testing 
+# !!!! This function had errors and required updating to be abel to run 
 function connect-to-computer{
 	param(
-		[string]
+        [Parameter(Mandatory)]
+		[string]$ServerIP
 	)	
-
-	$ServerIP = Read-Host "Enter the Server IP address (e.g., 192.168.115.165)"
+	# $ServerIP = Read-Host "Enter the Server IP address (e.g., 192.168.115.165)"
 
 	Write-Host "Starting local WinRM service"
 	Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
@@ -1246,27 +1353,35 @@ function connect-to-computer{
 	$cred = Get-Credential -Message "Enter the Server Administrator credentials ($ServerIP)"
 	$session = New-PSSession -ComputerName $ServerIP -Credential $cred
 
-	Enter-PSSession -Session $session
+   	# Enter-PSSession -Session $session  # This enter session is to hard to deal with and cant be used to confirm anything
+
+    # Return the session and then use this to write the logs
+    # PSSessions connected to run scripts then use the same session to write the log
+    return $session
 }
 
-
-
-
+#>
 
 
 
 Export-ModuleMember -Function @(
-    'Write-ServerLog', 
+    'Write-ServerLog',
+    'Test-ServerLog', 
     'Install-DomainController',
     'Enter-RemoteConnection',
+    'New-ADOU',
+    'New-ADUserAccount',
     'New-ADOUFromCSV',
     'New-ADUserFromCSV',
     'New-ADComputerObjectFromServer',
     'New-DhcpService',
     'Get-TopTenSystemErrorsRemote',
     'New-DiskCleanupTask',
-    'New-MickAndMacksSDriveGPO'
+    'New-MickAndMacksSDriveGPO',
+    'Install-SystemAdminModule'
+)
 
 #    'Install-SystemAdminModule',    # Not required for assignment
 #    'New-ADComputerObjectFromClient', # Not required for assignment 
-)
+
+

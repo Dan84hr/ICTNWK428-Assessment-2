@@ -19,7 +19,11 @@ function connect-to-computer{
 	$cred = Get-Credential -Message "Enter the Server Administrator credentials ($ServerIP)"
 	$session = New-PSSession -ComputerName $ServerIP -Credential $cred
 
-	Enter-PSSession -Session $session
+   	# Enter-PSSession -Session $session  # This enter session is to hard to deal with and cant be used to confirm anything
+
+    # Return the session and then use this to write the logs
+    # PSSessions connected to run scripts then use the same session to write the log
+    return $session
 }
 
 Export-ModuleMember -Function @('connect-to-computer')

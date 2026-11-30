@@ -8,10 +8,11 @@ function Write-ServerLog {
         [string]$Message
     )
     # Check folder paths and files then write the log entires to the serve
+    # Testing Invoke session with not passing argumnet $Message - try using "$using:Message"
     Invoke-Command -Session $PSSession -ScriptBlock {
         try {
             # Define local log paths
-            # Assessmetn requirement is for this path = C:\myLogs\toptenerrors.txt 
+            # Assessmetn requirement did not define a file path - "C:\Powershell\Logs\ServerActivityLog.txt" 
             # -----------------------------------------
             $LogDirectory = "C:\Powershell\Logs"
             $LogsFile = "ServerActivityLog.txt"
@@ -30,7 +31,8 @@ function Write-ServerLog {
             # Get the current date and time.
             $DateTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
             # Create the log entry.
-            $LogEntry = "$DateTime - `"$using:Message`""
+            # Testing to not pass the variable but instead use "$using:Variable"
+            $LogEntry = "$DateTime - $using:Message"
             # Write the entry to the log file.
             Add-Content -Path $FullLogsPath -Value $LogEntry
         }
@@ -39,7 +41,11 @@ function Write-ServerLog {
         }
     }
 }
+# Call with - Execute function using required variables: -PSSession $PSSession -Message
+# Write-ServerLog -PSSession $PSSession -Message $Message
 
+
+# Function - Test functio to use "ExecuteOnServer.psm1" and the record this with Function "Write-ServerLog" 
 function Test-ServerLog {
     param(
         [Parameter(Mandatory)]
@@ -52,32 +58,34 @@ function Test-ServerLog {
     # Get the client computer name BEFORE connecting
     $ClientName = (Get-CimInstance -ClassName Win32_ComputerSystem).Name
     try {
-        # Connect to the server interactively
-        connect-to-computer -ServerIP $ServerIP
-
-        $testDeviceName = (Get-CimInstance -ClassName Win32_ComputerSystem).Name
-        $message ="The Client:`"$Using:ClientName`" has connect to $testDeviceName Server" 
+        # Connect to the server - This will return a PSSession
+        $PSSession = connect-to-computer -ServerIP $ServerIP
+        # invoke command to get device name from remote connection device
+        $RemoteDeviceName = Invoke-Command -Session $PSSession -ScriptBlock {
+            (Get-CimInstance -ClassName Win32_ComputerSystem).Name
+        }
+        # build the message
+        $message = "The Client: $ClientName has connect to the target device: $RemoteDeviceName" 
         write-host $message
-        Exit-PSSession
+        # Use Server log function to record the activity on the server
+        Write-ServerLog -PSSession $PSSession -Message $Message -ErrorAction stop
+        # Confirmation logs are completed
+        Write-Host "Server Logs have been recorded" -ForegroundColor Green
     }
-    catch{
-        Exit-PSSession
-    }
-    
-    $Credential = Get-Credential -Credential Administrator
-    $PSSession = New-PSSession -ComputerName $ServerIP -Credential $Credential -ErrorAction Stop
-
-    try {
-        $ClientName = (Get-CimInstance -ClassName Win32_ComputerSystem).Name
-        $message ="The Client: $ClientName has Connected to the server" 
-        Write-Host $Message -ForegroundColor Green
-        Write-ServerLog -PSSession $PSSession -Message $Message
+    catch {
+        Write-Host "An error occurred: $($_.Exception.Message)" -ForegroundColor Red
     }
     finally {
-        # Close the remote session
-        Remove-PSSession -Session $PSSession
+        # Close the remote session if one was established
+        if ($PSSession) {
+            Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+        }
     }
 }
+# Call with - Execute function using target Server IP address
+# Test-ServerLog -ServerIP "192.168.20.3"
+
+
 
 
 <#
@@ -113,6 +121,22 @@ Export-ModuleMember -Function @('connect-to-computer')
 ## ==========================================================
 
 
+
+
+# Function 1 - Record Server logs
+function Write-ServerLog {
+    param (
+        [Parameter(Mandatory)]
+        [string]$Message
+    )
+     $LogFile = "C:\Logs\ServerActivityLog.txt"
+    # Get the current date and time.
+    $DateTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    # Create the log entry.
+    $LogEntry = "$DateTime - `"$Message`""
+    # Write the entry to the log file.
+    Add-Content -Path $LogFile -Value $LogEntry
+}
 
 
 
