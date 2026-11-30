@@ -1,75 +1,11 @@
 
-# Function to copy the System Admin module to the server, from a client
-function Install-SystemAdminModule {
-    param(
-        [Parameter(Mandatory)]
-        [System.Management.Automation.Runspaces.PSSession]$PSSession
-    )
-    # Define module paths
-    # -----------------------------------------
-    $ModulePath = "C:\Powershell\PSModules\SystemAdmin"
-    $ModuleFile = "system_admin.psm1"
-    $ClientModulePath = Join-Path $ModulePath $ModuleFile
-    $ServerModulePath = Join-Path $ModulePath $ModuleFile
-    # -----------------------------------------
-
-    # Check module exists on the client
-    # if the client doesn't have the module, then stop
-    # Unsure if this is needed as its run from itself, but file path could be  wrong
-    # -----------------------------------------
-    if (-not (Test-Path -LiteralPath $ClientModulePath)) {
-        Write-Host "Module file not found on client: $ClientModulePath" `
-            -ForegroundColor Red
-        return
-    }
-    # -----------------------------------------
-<#
-    Do I want to do this? or do I want to force a new copy for updated versions
-    Later checks are maybe $ModuleFile to tbe a passed variable that has version names 
-    Module version name may be used throughout the code
- #>
-    # Check module exists on the server
-    # if the module already exists, stop
-    # -----------------------------------------
-    $ServerModuleExists = Invoke-Command -Session $PSSession -ScriptBlock {
-        param($ServerModulePath)
-        Test-Path -LiteralPath $ServerModulePath
-    } -ArgumentList $ServerModulePath
-    if ($ServerModuleExists) {
-        return
-    }
-    # -----------------------------------------
-
-    # Create destination folder on the server
-    # -----------------------------------------
-    Invoke-Command -Session $PSSession -ScriptBlock {
-        param($ModulePath)
-        New-Item -Path $ModulePath -ItemType Directory -Force | Out-Null
-    } -ArgumentList $ModulePath
-    # -----------------------------------------
-
-    # Copy module from client to server
-    # Not using #-force, as check for file already completed. possible look a this later. maybe version control
-    # -----------------------------------------
-    Copy-Item -Path $ClientModulePath -Destination $ServerModulePath -ToSession $PSSession #-Force
-
-    $ServerModuleCheck = Invoke-Command -Session $PSSession -ScriptBlock {
-        param($ServerModulePath)
-        Test-Path -LiteralPath $ServerModulePath
-    } -ArgumentList $ServerModulePath
-    if (-not $ServerModuleCheck) {
-        Write-Host "System Aadmin Module was not copied to the server." `
-            -ForegroundColor Red
-        return
-    }
-}
-
 # Function 1 - Record Server logs
 function Write-ServerLog {
     param (
         [Parameter(Mandatory)]
         [string]$Message
     )
+ 
     $LogFile = "C:\Logs\ServerActivityLog.txt"
     # Get the current date and time.
     $DateTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
@@ -699,7 +635,7 @@ function New-ADComputerObjectFromServer {
 
 # Function - Configure new DHCP services
 #------------------------------------------------------------------
-function New-dhcpService {
+function New-DhcpService {
 # DHCP network configuration
     $networkIp = "10.1.1.0"
     $startRange = "10.1.1.100"
@@ -888,9 +824,10 @@ function Get-TopTenSystemErrorsRemote {
         Invoke-Command -Session $PSSession -ScriptBlock {
             try {
                 # Define local log paths
+                # Assessmetn requirement is for this path = C:\myLogs\toptenerrors.txt 
                 # -----------------------------------------
-                $LogDirectory = "C:\Powershell\Logs"
-                $LogsFile = "TopTenSystemErrors.txt"
+                $LogDirectory = "C:\myLogs"
+                $LogsFile = "toptenerrors.txt"
                 $FullLogsPath = Join-Path $LogDirectory $LogsFile
                 # -----------------------------------------
 
@@ -1216,22 +1153,120 @@ function New-MickAndMacksSDriveGPO {
 #>
 
 
+<#
+# This is a work inprogress and was going to be used for other modules.
+# For now this may not be included, plan to intergrate this with copy to location and then import modules
+#>
+# Function to copy the System Admin module to the server, from a client
+function Install-SystemAdminModule {
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.Runspaces.PSSession]$PSSession
+    )
+    # Define module paths
+    # -----------------------------------------
+    $ModulePath = "C:\Powershell\PSModules\SystemAdmin"
+    $ModuleFile = "system_admin.psm1"
+    $ClientModulePath = Join-Path $ModulePath $ModuleFile
+    $ServerModulePath = Join-Path $ModulePath $ModuleFile
+    # -----------------------------------------
+
+    # Check module exists on the client
+    # if the client doesn't have the module, then stop
+    # Unsure if this is needed as its run from itself, but file path could be  wrong
+    # -----------------------------------------
+    if (-not (Test-Path -LiteralPath $ClientModulePath)) {
+        Write-Host "Module file not found on client: $ClientModulePath" `
+            -ForegroundColor Red
+        return
+    }
+    # -----------------------------------------
+<#
+    Do I want to do this? or do I want to force a new copy for updated versions
+    Later checks are maybe $ModuleFile to tbe a passed variable that has version names 
+    Module version name may be used throughout the code
+ #>
+    # Check module exists on the server
+    # if the module already exists, stop
+    # -----------------------------------------
+    $ServerModuleExists = Invoke-Command -Session $PSSession -ScriptBlock {
+        param($ServerModulePath)
+        Test-Path -LiteralPath $ServerModulePath
+    } -ArgumentList $ServerModulePath
+    if ($ServerModuleExists) {
+        return
+    }
+    # -----------------------------------------
+
+    # Create destination folder on the server
+    # -----------------------------------------
+    Invoke-Command -Session $PSSession -ScriptBlock {
+        param($ModulePath)
+        New-Item -Path $ModulePath -ItemType Directory -Force | Out-Null
+    } -ArgumentList $ModulePath
+    # -----------------------------------------
+
+    # Copy module from client to server
+    # Not using #-force, as check for file already completed. possible look a this later. maybe version control
+    # -----------------------------------------
+    Copy-Item -Path $ClientModulePath -Destination $ServerModulePath -ToSession $PSSession #-Force
+
+    $ServerModuleCheck = Invoke-Command -Session $PSSession -ScriptBlock {
+        param($ServerModulePath)
+        Test-Path -LiteralPath $ServerModulePath
+    } -ArgumentList $ServerModulePath
+    if (-not $ServerModuleCheck) {
+        Write-Host "System Aadmin Module was not copied to the server." `
+            -ForegroundColor Red
+        return
+    }
+}
+
+
+
+
+
+# function provided from assessment material 
+function connect-to-computer{
+	param(
+		[string]
+	)	
+
+	$ServerIP = Read-Host "Enter the Server IP address (e.g., 192.168.115.165)"
+
+	Write-Host "Starting local WinRM service"
+	Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
+	Start-Service WinRM -ErrorAction SilentlyContinue
+
+	Set-Item WSMan:\localhost\Client\TrustedHosts -Value $ServerIP -Force
+	Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+
+	Write-Host "=== CONNECTING TO SERVER ===" -ForegroundColor Cyan
+
+	$cred = Get-Credential -Message "Enter the Server Administrator credentials ($ServerIP)"
+	$session = New-PSSession -ComputerName $ServerIP -Credential $cred
+
+	Enter-PSSession -Session $session
+}
+
+
+
+
 
 
 
 Export-ModuleMember -Function @(
-    'Install-SystemAdminModule',
     'Write-ServerLog', 
     'Install-DomainController',
     'Enter-RemoteConnection',
     'New-ADOUFromCSV',
     'New-ADUserFromCSV',
     'New-ADComputerObjectFromServer',
-    'New-dhcpService',
-    'New-dhcpService',
+    'New-DhcpService',
     'Get-TopTenSystemErrorsRemote',
     'New-DiskCleanupTask',
     'New-MickAndMacksSDriveGPO'
 
+#    'Install-SystemAdminModule',    # Not required for assignment
 #    'New-ADComputerObjectFromClient', # Not required for assignment 
 )

@@ -1,10 +1,154 @@
 
-There is a function to copy the module accross
-function Install-SystemAdminModule {
+# Function to write server logs, invoked from 
+function Write-ServerLog {
     param(
         [Parameter(Mandatory)]
-        [System.Management.Automation.Runspaces.PSSession]$PSSession
+        [System.Management.Automation.Runspaces.PSSession]$PSSession,
+        [Parameter(Mandatory)]
+        [string]$Message
     )
+    # Check folder paths and files then write the log entires to the serve
+    Invoke-Command -Session $PSSession -ScriptBlock {
+        try {
+            # Define local log paths
+            # Assessmetn requirement is for this path = C:\myLogs\toptenerrors.txt 
+            # -----------------------------------------
+            $LogDirectory = "C:\Powershell\Logs"
+            $LogsFile = "ServerActivityLog.txt"
+            $FullLogsPath = Join-Path $LogDirectory $LogsFile
+            # Check whether destination folder exists locally
+            # -----------------------------------------
+            if (Test-Path -LiteralPath $LogDirectory -PathType Container) {
+                Write-Verbose "Logs directory already exists locally."
+            }
+            else {
+                New-Item -Path $LogDirectory -ItemType Directory -Force |
+                    Out-Null
+                Write-Verbose "Logs directory created locally."
+            }
+            # -----------------------------------------
+            # Get the current date and time.
+            $DateTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+            # Create the log entry.
+            $LogEntry = "$DateTime - `"$using:Message`""
+            # Write the entry to the log file.
+            Add-Content -Path $FullLogsPath -Value $LogEntry
+        }
+        catch {
+            Write-Error "Unable to write server log: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Test-ServerLog {
+    param(
+        [Parameter(Mandatory)]
+        [string]$ServerIP
+    )
+    # Import required modules
+    Import-Module "C:\Powershell\PSModules\ExecuteOnServer\ExecuteOnServer.psm1" -Force
+    Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
+ 
+    # Get the client computer name BEFORE connecting
+    $ClientName = (Get-CimInstance -ClassName Win32_ComputerSystem).Name
+    try {
+        # Connect to the server interactively
+        connect-to-computer -ServerIP $ServerIP
+
+        $testDeviceName = (Get-CimInstance -ClassName Win32_ComputerSystem).Name
+        $message ="The Client:`"$Using:ClientName`" has connect to $testDeviceName Server" 
+        write-host $message
+        Exit-PSSession
+    }
+    catch{
+        Exit-PSSession
+    }
+    
+    $Credential = Get-Credential -Credential Administrator
+    $PSSession = New-PSSession -ComputerName $ServerIP -Credential $Credential -ErrorAction Stop
+
+    try {
+        $ClientName = (Get-CimInstance -ClassName Win32_ComputerSystem).Name
+        $message ="The Client: $ClientName has Connected to the server" 
+        Write-Host $Message -ForegroundColor Green
+        Write-ServerLog -PSSession $PSSession -Message $Message
+    }
+    finally {
+        # Close the remote session
+        Remove-PSSession -Session $PSSession
+    }
+}
+
+
+<#
+function connect-to-computer{
+	param(
+        [Parameter(Mandatory)]
+		[string]$ServerIP
+	)	
+	# $ServerIP = Read-Host "Enter the Server IP address (e.g., 192.168.115.165)"
+
+	Write-Host "Starting local WinRM service"
+	Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
+	Start-Service WinRM -ErrorAction SilentlyContinue
+
+	Set-Item WSMan:\localhost\Client\TrustedHosts -Value $ServerIP -Force
+	Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+
+	Write-Host "=== CONNECTING TO SERVER ===" -ForegroundColor Cyan
+
+	$cred = Get-Credential -Message "Enter the Server Administrator credentials ($ServerIP)"
+	$session = New-PSSession -ComputerName $ServerIP -Credential $cred
+
+	Enter-PSSession -Session $session
+}
+Export-ModuleMember -Function @('connect-to-computer')
+#>
+
+
+
+
+## ==========================================================
+## ==========================================================
+## ==========================================================
+
+
+
+
+
+
+function Write-ServerLog {
+    param (
+        [Parameter(Mandatory)]
+        [string]$Message
+    )
+    try {
+        # Define local log paths
+        # Assessmetn requirement is for this path = C:\myLogs\toptenerrors.txt 
+        # -----------------------------------------
+        $LogDirectory = "C:\Powershell\Logs"
+        $LogsFile = "toptenerrors.txt"
+        $FullLogsPath = Join-Path $LogDirectory $LogsFile
+        # -----------------------------------------
+
+        # Check whether destination folder exists locally
+        # -----------------------------------------
+        if (Test-Path -LiteralPath $LogDirectory -PathType Container) {
+            Write-Verbose "Logs directory already exists locally."
+        }
+        else {
+            New-Item -Path $LogDirectory -ItemType Directory -Force |
+                Out-Null
+
+            Write-Verbose "Logs directory created locally."
+        }
+        # Get the current date and time.
+        $DateTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        # Create the log entry.
+        $LogEntry = "$DateTime - $Message"
+        # Write the entry to the log file.
+        Add-Content -Path $FullLogsPath -Value $LogEntry
+    }
 }
 
 
