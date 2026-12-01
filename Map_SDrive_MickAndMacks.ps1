@@ -10,11 +10,16 @@ $NetworkPath = "\\SERVER1\mickandmacks_share"
 
 # Check whether the drive letter is already mapped
 $ExistingDrive = Get-PSDrive -Name $DriveLetter -ErrorAction SilentlyContinue
-
 if ($ExistingDrive) {
     # Remove existing mapping
     net use "${DriveLetter}:" /delete /y | Out-Null
 }
+# Create persistent network drive mapping
+net use "${DriveLetter}:" $NetworkPath /persistent:yes
+
+
+# -----------------------------------------
+<#
 # Map the shared network folder
 New-PSDrive `
     -Name $DriveLetter `
@@ -23,6 +28,6 @@ New-PSDrive `
     -Persist `
     -ErrorAction Stop
 #Write-Host "Successfully mapped $NetworkPath to ${DriveLetter}:"
-
+#>
 
 

@@ -791,21 +791,6 @@ function New-DhcpService {
         else {
             Write-Host "DHCP server is already authorised." -ForegroundColor Yellow
         }
-<#      # Using a more simplefied version of the if statement 
-        if (-not ($authorisedServers | Where-Object {
-            $_.DnsName -eq $serverName
-        })) {
-            # Create Server Authoriseation
-            Add-DhcpServerInDC `
-                -DnsName $serverName `
-                -IPAddress $serverIP `
-                -ErrorAction Stop
-            Write-Host "DHCP server authorised successfully." -ForegroundColor Green
-        }
-        else {
-            Write-Host "DHCP server is already authorised." -ForegroundColor Yellow
-        }
-#>
     }
     #------------------------------------------------------------------
 
@@ -813,13 +798,6 @@ function New-DhcpService {
     #------------------------------------------------------------------
     function Set-ipRangesForClients {
         # Check existing DHCP scopes
-<#
-        $existingScope = Get-DhcpServerv4Scope |
-            Where-Object {
-                $_.ScopeId -eq $networkIp
-            }
-        if (-not $existingScope) {
-#>
         if (-not (Get-DhcpServerv4Scope -ScopeId $networkIp)) {
             Add-DhcpServerv4Scope `
                 -Name "ClientIPaddresses" `
@@ -1087,9 +1065,9 @@ function New-DiskCleanupTask {
 #------------------------------------------------------------------------------------------------------------------------------------
 #------------------------------------------------------------------------------------------------------------------------------------
 
+<#
 
-
-function Deploy-MickAndMacksDriveGPO {
+function New-MickAndMacksSDriveGPO {
 
 # Define GPO name
 $gpoName = "Map Mick And Macks Shared Drive"
@@ -1103,6 +1081,8 @@ New-GPLink -Name $gpoName `
     -Target "OU=HR,$((Get-ADDomain).DistinguishedName)"
 
 }
+#>
+
 <#
 Change OU=HR to the appropriate OU if your domain users are located elsewhere.
 
@@ -1130,12 +1110,14 @@ Test the mapping
 On a domain-joined client computer:
 gpupdate /force
 #>
-<#   # This is a more risk untested script to have PowerShell complete the whole task
+
+
+# This is a more risk untested script to have PowerShell complete the whole task
 function New-MickAndMacksSDriveGPO {
+
     # Define configuration
     # -----------------------------------------
-    $GPOName = "Map Mick And Macks Shared Drive"
-    $Username = "Administrator"
+    $GPOName = "Map S: to - Mick And Macks Shared Drive"
     $LocalScript = "C:\Powershell\PSScripts\Map_SDrive_MickandMacks.ps1"
 
     # Import required modules
@@ -1145,9 +1127,16 @@ function New-MickAndMacksSDriveGPO {
 
     # Get domain information
     # -----------------------------------------
-    $Domain = Get-ADDomain -ErrorAction Stop
+    $Domain = Get-ADDomain
     $DomainDistName = $Domain.DistinguishedName
     $DomainName = $Domain.DNSRoot
+    # Define HR OU
+    $TargetOU = "OU=HR,$DomainDistName"
+    #     $TargetOU = "OU=HR,$DomainDN"
+
+    # Check HR OU exists
+    # -----------------------------------------
+    Get-ADOrganizationalUnit -Identity $TargetOU -ErrorAction Stop
 
     # Check mapping script exists
     # -----------------------------------------
@@ -1159,31 +1148,24 @@ function New-MickAndMacksSDriveGPO {
     # -----------------------------------------
     $GPO = Get-GPO -Name $GPOName -ErrorAction SilentlyContinue
     if (-not $GPO) {
-
         $GPO = New-GPO -Name $GPOName `
             -Comment "Maps mickandmacks_share to drive S"
     }
 
-    # Link GPO to domain root
+    # Link GPO to HR OU
     # -----------------------------------------
-    $ExistingLink = Get-GPInheritance `
-        -Target $DomainDistName
+    # Check whether the GPO is already linked
+    $ExistingLink = Get-GPInheritance -Target $TargetOU
     if ($ExistingLink.GpoLinks.DisplayName -notcontains $GPOName) {
         New-GPLink -Name $GPOName `
-            -Target $DomainDistName
+            -Target $TargetOU
     }
 
-    # Configure security filtering
+    # Configure GPO permissions
     # -----------------------------------------
-    # Remove default Authenticated Users
     Set-GPPermission -Name $GPOName `
         -TargetName "Authenticated Users" `
         -TargetType Group `
-        -PermissionLevel None
-    # Grant selected user permission
-    Set-GPPermission -Name $GPOName `
-        -TargetName $Username `
-        -TargetType User `
         -PermissionLevel GpoApply
 
     # Define SYSVOL paths
@@ -1192,11 +1174,13 @@ function New-MickAndMacksSDriveGPO {
     $GPOPath = "\\$DomainName\SYSVOL\$DomainName\Policies\$GPOGuid"
     $ScriptFolder = Join-Path $GPOPath "User\Scripts"
     $LogonFolder = Join-Path $ScriptFolder "Logon"
+
     # Create Logon directory
+    # -----------------------------------------
     New-Item -Path $LogonFolder `
         -ItemType Directory -Force | Out-Null
 
-    # Copy PowerShell script to SYSVOL
+    # Copy mapping script into SYSVOL
     # -----------------------------------------
     Copy-Item -Path $LocalScript `
         -Destination $LogonFolder `
@@ -1210,7 +1194,6 @@ function New-MickAndMacksSDriveGPO {
 0CmdLine=Map_SDrive_MickandMacks.ps1
 0Parameters=
 "@
-
     Set-Content -Path $PSIniPath `
         -Value $PSIniContent `
         -Encoding Unicode
@@ -1223,14 +1206,12 @@ function New-MickAndMacksSDriveGPO {
     $GPOADObject = Get-ADObject -Identity $GPOADPath `
         -Properties gPCUserExtensionNames, versionNumber
     $Extension = "[$ScriptCSE$ScriptTool]"
-
     if ($GPOADObject.gPCUserExtensionNames -notlike "*$ScriptTool*") {
-
         $NewExtensions = $GPOADObject.gPCUserExtensionNames + $Extension
-
         Set-ADObject -Identity $GPOADPath `
             -Replace @{gPCUserExtensionNames = $NewExtensions}
     }
+
     # Update GPO version
     # -----------------------------------------
     $NewVersion = [int]$GPOADObject.versionNumber + 65536
@@ -1244,24 +1225,24 @@ function New-MickAndMacksSDriveGPO {
         -Value $GPTContent `
         -Encoding ASCII
 
-        # Display deployment information
+    # Display deployment information
     # -----------------------------------------
-    Write-Host "`nGPO deployment completed." -ForegroundColor Green
+    Write-Host "`nGPO deployment completed successfully." -ForegroundColor Green
 
     Write-Host "GPO Name: $GPOName"
-    Write-Host "Domain: $DomainName"
-    Write-Host "GPO Target: Domain Root"
-    Write-Host "Security Filter: $Username"
+    Write-Host "Target OU: $TargetOU"
     Write-Host "Script: $LocalScript"
     Write-Host "Network Drive: S:"
     Write-Host "Shared Folder: \\Server1\mickandmacks_share"
-
+# END of Function
 }
-#>
+# Call with - Execute function using  - New-MickAndMacksSDriveGPO
+# Test the mapping - S: to \\Server1\mickandmacks_share
+# On a domain-joined client computer: Sign in > CMD: gpupdate /force > sign out/in 
 
 
-<#
-# This is a work inprogress and was going to be used for other modules.
+
+<# # This is a work inprogress and was going to be used for other modules.
 # For now this may not be included, plan to intergrate this with copy to location and then import modules
 #>
 # Function to copy the System Admin module to the server, from a client
@@ -1290,8 +1271,8 @@ function Install-SystemAdminModule {
     # -----------------------------------------
 <#
     Do I want to do this? or do I want to force a new copy for updated versions
-    Later checks are maybe $ModuleFile to tbe a passed variable that has version names 
-    Module version name may be used throughout the code
+    Later checks are maybe $ModuleFile to be passed variable that has version names 
+    Module version name may be used throughout the code lifecycle
  #>
     # Check module exists on the server
     # if the module already exists, stop
@@ -1328,8 +1309,6 @@ function Install-SystemAdminModule {
         return
     }
 }
-
-
 
 <#
 # This function was supplied, in Assessment 2, for testing 
@@ -1381,7 +1360,7 @@ Export-ModuleMember -Function @(
     'Install-SystemAdminModule'
 )
 
-#    'Install-SystemAdminModule',    # Not required for assignment
+#    'Install-SystemAdminModule',    # Not required for assignment, used in function - 
 #    'New-ADComputerObjectFromClient', # Not required for assignment 
 
 
