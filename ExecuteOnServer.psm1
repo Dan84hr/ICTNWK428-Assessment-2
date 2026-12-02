@@ -1,5 +1,5 @@
 # This function was supplied, in Assessment 2, for testing 
-# !!!! This function had errors and required updating to be abel to run 
+# !!!! This function had errors and required updating to be able to run 
 function connect-to-computer{
 	param(
         [Parameter(Mandatory)]

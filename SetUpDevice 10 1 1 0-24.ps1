@@ -42,7 +42,9 @@ Set-ExecutionPolicy RemoteSigned -Scope LocalMachine
 
 Enable-PSRemoting -force
 
-Set-item wsman:\localhost\client\trustedhosts -value 10.1.1.102
+# Trust all devices in the 10.1.1.x range
+Set-item wsman:\localhost\client\trustedhosts -value 10.1.1.102 -Concatenate -Force
+Set-Item WSMan:\localhost\Client\TrustedHosts -Value "10.1.1.*" -Concatenate -Force
 
 get-item wsman:\localhost\client\trustedhosts
 
@@ -102,7 +104,7 @@ New-NetIPAddress `
     -InterfaceAlias "Ethernet0" `
     -IPAddress 10.1.1.102 `
     -PrefixLength 24 `
-    -DefaultGateway 192.168.20.2
+    -DefaultGateway 10.1.1.2
 
 Set-DnsClientServerAddress `
     -InterfaceAlias "Ethernet0" `

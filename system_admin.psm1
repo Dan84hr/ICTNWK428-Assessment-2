@@ -617,8 +617,8 @@ function Enter-RemoteConnection {
             -ErrorAction Stop
         $ADComputer = Invoke-Command -Session $DCSession -ScriptBlock {
             param($ClientName)
-# Is this required?
-#            Import-Module ActiveDirectory -ErrorAction Stop
+        # Is this required?
+        # Import-Module ActiveDirectory -ErrorAction Stop
             Get-ADComputer -Identity $ClientName -ErrorAction SilentlyContinue
         } -ArgumentList $ComputerName -ErrorAction Stop
 
@@ -896,17 +896,24 @@ $PSSession = Enter-RemoteConnection -TargetIPAddress "10.1.1.3"
 #------------------------------------------------------------------------------------------------------------------------------------
 #------------------------------------------------------------------------------------------------------------------------------------
 
-
-
+#Function - To Add a target Client to the domain, from the DC Server
 function New-ADComputerObjectFromServer {
     param(
-        [System.Management.Automation.Runspaces.PSSession]$PSSession,
         [Parameter(Mandatory = $true)]
         [string]$ClientIPAddress,
         [string]$ComputerOU = "CN=Computers"
         # default OU(CN) for computer location, if not specify an OU when calling
-    )
+#        [System.Management.Automation.Runspaces.PSSession]$PSSession
+#        Changed and no longer using this step to try with passed $PSSession
+)
+    # Get credentials and create PSSession
+    $Credential = Get-Credential -Credential Administrator
+    $PSSession = New-PSSession `
+        -ComputerName $ClientIPAddress `
+        -Credential $Credential `
+        -ErrorAction Stop
 
+<# Removed thsi section to just make it a normal get cred and PSSession
     # Establish PSSession to the client
     # -----------------------------------------------------
     # Check whether a valid PSSession was supplied
@@ -929,7 +936,7 @@ function New-ADComputerObjectFromServer {
                 -ErrorAction Stop
         }
     }
-    # -----------------------------------------------------
+#>  # -----------------------------------------------------
 
     # Create computer object in Active Directory (locally, on the server)
     # -----------------------------------------------------
@@ -962,26 +969,38 @@ function New-ADComputerObjectFromServer {
     # Retrieve domain information (Locally, from server)
     $DomainName = (Get-ADDomain).DNSRoot
     # Workstation (target device) Admin creds
-    # $WSCredential = Get-Credential -Credential Administrator
+        # $WSCredential = Get-Credential -Credential Administrator
     $DomainCredential = Get-Credential `
-        -UserName "$((Get-ADDomain).NetBIOSName)\Administrator"
+        -UserName "$((Get-ADDomain).NetBIOSName)\Administrator" `
+        -Message "Please enter teh password for domain admin: $((Get-ADDomain).NetBIOSName)\Administrator"
+#        -UserName "$((Get-ADDomain).NetBIOSName)\Administrator"
         # Add the device to the Domain ( Remote PSSession to client)
  
-    # Add the device to the domain (remote PSSession to client)
-    Invoke-Command -Session $PSSession -ScriptBlock {
-        param(
-            [string]$DomainName,
-            [System.Management.Automation.PSCredential]$DomainCredential
-        )
-        Add-Computer `
-            -DomainName $DomainName `
-            -Credential $DomainCredential `
-            -ErrorAction Stop `
-            -Restart
-    } -ArgumentList $DomainName, $DomainCredential -ErrorAction Stop
+    try {
+        # Add the device to the domain (remote PSSession to client)
+        Invoke-Command -Session $PSSession -ScriptBlock {
+            param(
+                [string]$DomainName,
+                [System.Management.Automation.PSCredential]$DomainCredential
+            )
+            Add-Computer `
+                -DomainName $DomainName `
+                -Credential $DomainCredential `
+                -ErrorAction Stop `
+                -Restart
+        } -ArgumentList $DomainName, $DomainCredential -ErrorAction Stop
 
-    # Remove the old PowerShell session
-    Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+        Write-Host "Client Has been added to the domain and is restarting." -ForegroundColor Yellow
+    }
+    catch {
+        Write-Host "Failed to add client to the domain." -ForegroundColor Red
+        Write-Host $_.Exception.Message -ForegroundColor Red
+        return
+    }
+    finally {
+        # Remove the old PowerShell session
+        Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+    }
     # -----------------------------------------------------
 
     # Wait for the client to restart and become available
@@ -1005,7 +1024,6 @@ function New-ADComputerObjectFromServer {
         catch {
             $ClientOnline = $false
         }
-        Write-Host "Client is still restarting..." -ForegroundColor Yellow
     } while ($Timer.Elapsed.TotalSeconds -lt $Timeout)
     $Timer.Stop()
     # Check whether the client has returned online
@@ -1029,7 +1047,7 @@ function New-DhcpService {
     $subnetMask = "255.255.255.0"
 
 
-    # Function 1 - Retrieve server IP address
+    # Sub Function 1 - Retrieve server IP address
     #------------------------------------------------------------------
     function Get-ServerIPAddress {
         $serverIP = Get-NetIPAddress -AddressFamily IPv4 |
@@ -1042,7 +1060,7 @@ function New-DhcpService {
     }
     #------------------------------------------------------------------
 
-    # Function 2 - Install DHCP Windows feature
+    # Sub Function 2 - Install DHCP Windows feature
     #------------------------------------------------------------------
     function Get-dhcpWindowsFeature {
         $feature = Get-WindowsFeature -Name DHCP
@@ -1056,7 +1074,7 @@ function New-DhcpService {
     }
     #------------------------------------------------------------------
 
-    # Function 3 - Authorise DHCP server
+    # Sub Function 3 - Authorise DHCP server
     #------------------------------------------------------------------
     function Set-ServerAuthorisation {
         $serverIP = Get-ServerIPAddress
@@ -1064,11 +1082,11 @@ function New-DhcpService {
         # Server name is the FQDN for the server - Build this from server veriables: 'env:Comp' + "ADDomain.DNSRoot"
         # $serverName = "$($env:COMPUTERNAME).$((Get-ADDomain).DNSRoot)"
 
-<# #Original script, now using 'If' to check if this is already authorised
-        Add-DhcpServerInDC -dnsname $serverName `
-        -IPAddress $serverIP    
-    }
-#> 
+    <# # Original script - Now using 'If' to check if this is already authorised
+            Add-DhcpServerInDC -dnsname $serverName `
+            -IPAddress $serverIP    
+        }
+    #> 
         # Verable requiered to check if the srever is already authorised 
         $authorisedServers = Get-DhcpServerInDC
         # Run a check to confimr if this is already authorised
@@ -1085,17 +1103,22 @@ function New-DhcpService {
     }
     #------------------------------------------------------------------
 
-    # Function - Configure DHCP IP ranges
+
+    # Sub Function 4 - Configure DHCP IP ranges
     #------------------------------------------------------------------
     function Set-ipRangesForClients {
         # Check existing DHCP scopes
-        if (-not (Get-DhcpServerv4Scope -ScopeId $networkIp)) {
+        $existingScope = Get-DhcpServerv4Scope `
+            -ScopeId $networkIp `
+            -ErrorAction SilentlyContinue
+        if (-not $existingScope) {
             Add-DhcpServerv4Scope `
                 -Name "ClientIPaddresses" `
                 -StartRange $startRange `
                 -EndRange $endRange `
                 -SubnetMask $subnetMask `
-                -State Active
+                -State Active `
+                -ErrorAction Stop
             Write-Host "DHCP IP scope created successfully." -ForegroundColor Green
         }
         else {
@@ -1104,7 +1127,7 @@ function New-DhcpService {
     }
     #------------------------------------------------------------------
 
-    # Function 5 - Configure DHCP client options
+    # Sub Function 5 - Configure DHCP client options
     #------------------------------------------------------------------
     function Set-dhcpClientOption {
         Set-DhcpServerv4OptionValue `
@@ -1356,7 +1379,7 @@ function New-DiskCleanupTask {
 #------------------------------------------------------------------------------------------------------------------------------------
 #------------------------------------------------------------------------------------------------------------------------------------
 
-<#
+<# New-MickAndMacksSDriveGPO- Function that requires manual set up after creation - of GPO script and config
 
 function New-MickAndMacksSDriveGPO {
 
@@ -1373,14 +1396,12 @@ New-GPLink -Name $gpoName `
 
 }
 #>
-
 <#
 Change OU=HR to the appropriate OU if your domain users are located elsewhere.
 
 Deploy the logon script
 Copy the PowerShell script into your domain SYSVOL scripts directory:
 \\YOURDOMAIN\SYSVOL\YOURDOMAIN\scripts\Map-MickAndMacksDrive.ps1
-
 #---------------------------------------
 
 Then configure the GPO:
@@ -1394,7 +1415,6 @@ Then configure the GPO:
 6. Select PowerShell Scripts.
 7. Click Add and select Map-MickAndMacksDrive.ps1.
 8. Apply the changes.
-
 #----------------------------------------------------------------------------
 
 Test the mapping
@@ -1402,8 +1422,8 @@ On a domain-joined client computer:
 gpupdate /force
 #>
 
-
-# This is a more risk untested script to have PowerShell complete the whole task
+# This script will create and copy GPO file to have PowerShell complete the whole task.
+# Function has been tested and does work, require some further checks, when time allows.
 function New-MickAndMacksSDriveGPO {
 
     # Define configuration
@@ -1452,26 +1472,29 @@ function New-MickAndMacksSDriveGPO {
             -Target $TargetOU
     }
 
-    # Configure GPO permissions
+    # Configure GPO permissions - Give all users ("Authenticated Users") access
     # -----------------------------------------
     Set-GPPermission -Name $GPOName `
         -TargetName "Authenticated Users" `
         -TargetType Group `
         -PermissionLevel GpoApply
 
-    # Define SYSVOL paths
+    # Define SYSVOL paths - 
     # -----------------------------------------
     $GPOGuid = "{$($GPO.Id)}"
     $GPOPath = "\\$DomainName\SYSVOL\$DomainName\Policies\$GPOGuid"
     $ScriptFolder = Join-Path $GPOPath "User\Scripts"
     $LogonFolder = Join-Path $ScriptFolder "Logon"
 
-    # Create Logon directory
+    # This will be where the script is stored, for GPO
+    # Create Logon script directory 
     # -----------------------------------------
     New-Item -Path $LogonFolder `
         -ItemType Directory -Force | Out-Null
 
-    # Copy mapping script into SYSVOL
+    # Copy mapping script into created directory (folder > SYSVOL)
+    # Used by The GPO to actually map this on the devices
+    # $LocalScript = Wjere this is stored on the server - copy to GPO
     # -----------------------------------------
     Copy-Item -Path $LocalScript `
         -Destination $LogonFolder `
@@ -1503,6 +1526,9 @@ function New-MickAndMacksSDriveGPO {
             -Replace @{gPCUserExtensionNames = $NewExtensions}
     }
 
+    # I  attemptd to remove this to make the deployment easier, this is now failing
+    # Adding back in to check - Pending futher GPO check when able to 
+    
     # Update GPO version
     # -----------------------------------------
     $NewVersion = [int]$GPOADObject.versionNumber + 65536
