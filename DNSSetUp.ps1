@@ -1,4 +1,129 @@
 
+
+
+# Function 2 Part 2 - Promote Domian controller 
+# dmmicksandmacks.local
+function New-DNSConfig {
+    # Variables for Server configuration
+    $ServerIP = "10.1.1.3"
+    $DomainName = "dmmicksandmacks.local"
+    $InterfaceAlias = "Ethernet0"
+    $NetworkID = "10.1.1.0/24"
+
+    # Get server Administrator credentials
+    $Credential = Get-Credential -Credential Administrator
+    # Create PowerShell session - With Try Catch
+    try {
+        $PSSession = New-PSSession `
+            -ComputerName $ServerIP `
+            -Credential $Credential `
+            -ErrorAction Stop
+        Write-Host "Connected to server successfully" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Unable to connect to server: $_" -ForegroundColor Red
+        return
+    }
+    # Configure Domain Controller and DNS remotely
+    try {
+        Invoke-Command -Session $PSSession -ScriptBlock {
+            param(
+                $ServerIP,
+                $DomainName,
+                $InterfaceAlias,
+                $NetworkID
+            )
+            # Forest added, Now add DNS
+
+            # Configure DNS client settings
+            # -----------------------------------------
+            # Set-DnsClientServerAddress -InterfaceAlias Ethernet0 -ServerAddresses 10.1.1.3
+            Set-DnsClientServerAddress `
+                -InterfaceAlias $InterfaceAlias `
+                -ServerAddresses $ServerIP
+            # -----------------------------------------
+                
+            # Configure DNS service
+            # -----------------------------------------
+            Set-Service -Name DNS -StartupType Automatic
+            Start-Service -Name DNS
+            # -----------------------------------------
+
+            # Create reverse lookup zone
+            # -----------------------------------------
+            $ReverseZone = Get-DnsServerZone |
+                Where-Object {
+                    $_.ZoneName -eq "1.1.10.in-addr.arpa"
+                }
+            if (-not $ReverseZone) {
+                Add-DnsServerPrimaryZone `
+                    -NetworkId $NetworkID `
+                    -ReplicationScope Domain `
+                    -DynamicUpdate Secure
+                Write-Host "Reverse lookup zone created" -ForegroundColor Green
+            }
+            else {
+                Write-Host "Reverse lookup zone already exists" -ForegroundColor Yellow
+            }
+            # -----------------------------------------
+
+            # Create PTR record
+            # -----------------------------------------
+            $HostName = $env:COMPUTERNAME
+            $HostFQDN = "$HostName.$DomainName"
+            $LastOctet = $ServerIP.Split(".")[-1]
+            $ExistingPTR = Get-DnsServerResourceRecord `
+                -ZoneName "1.1.10.in-addr.arpa" `
+                -Name $LastOctet `
+                -RRType PTR `
+                -ErrorAction SilentlyContinue
+            if (-not $ExistingPTR) {
+                Add-DnsServerResourceRecordPtr `
+                    -ZoneName "1.1.10.in-addr.arpa" `
+                    -Name $LastOctet `
+                    -PtrDomainName $HostFQDN
+                Write-Host "PTR record created" -ForegroundColor Green
+            }
+            else {
+                Write-Host "PTR record already exists" -ForegroundColor Yellow
+            }
+            # -----------------------------------------
+
+            # Display DNS configuration
+            # -----------------------------------------
+            Get-DnsServerZone |
+                Where-Object {
+                    $_.ZoneName -notlike "*.arpa"
+                }
+            # -----------------------------------------
+        } -ArgumentList $ServerIP, $DomainName, $InterfaceAlias, $NetworkID
+
+    }
+    catch {
+        Write-Host "DNS configuration failed: $_" -ForegroundColor Red
+    }
+    finally {
+        Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+    }
+# END - of function 
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # -------------------------------------
 Invoke-Command -Session $PSSession -ScriptBlock {
     Get-NetIPAddress

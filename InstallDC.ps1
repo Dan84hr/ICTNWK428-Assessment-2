@@ -1,3 +1,131 @@
+# Function 2 Part 1 - Promote Domian controller 
+# dmmicksandmacks.local
+function New-DomainController {
+    # Variables for Server configuration
+    $ServerIP = "10.1.1.3"
+    $InterfaceAlias = "Ethernet0"
+    $DomainName = "dmmicksandmacks.local"
+    $NetBIOSName = "dmmicksandmacks"
+    $NetworkID = "10.1.1.0/24"
+    
+    # Get server Administrator credentials
+    $Credential = Get-Credential -Credential Administrator
+    # Get DSRM password securely
+    $AdminPassword = Read-Host "Enter Directory Services Restore Mode Administrator Password: " -AsSecureString
+    
+    # Create PowerShell session - With Try Catch
+    try {
+        $PSSession = New-PSSession `
+            -ComputerName $ServerIP `
+            -Credential $Credential `
+            -ErrorAction Stop
+        Write-Host "Connected to server successfully" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Unable to connect to server: $_" -ForegroundColor Red
+        return
+    }
+    # Configure Domain Controller and DNS remotely
+    try {
+        Invoke-Command -Session $PSSession -ScriptBlock {
+            param(
+                $AdminPassword,
+                $ServerIP,
+                $InterfaceAlias,
+                $DomainName,
+                $NetBIOSName,
+                $NetworkID
+            )
+            # Install Active Directory Domain Services
+            Install-WindowsFeature AD-Domain-Services -IncludeManagementTools
+            # Import AD DS deployment module
+            Import-Module ADDSDeployment
+
+            # Define forest configuration
+            # -----------------------------------------
+            $forestParams = @{
+                CreateDnsDelegation           = $false
+                DomainMode                    = "WinThreshold"
+                DatabasePath                  = "C:\Windows\NTDS"
+                DomainName                    = $DomainName
+                DomainNetbiosName             = $NetBIOSName
+                ForestMode                    = "WinThreshold"
+                InstallDns                    = $true
+                LogPath                       = "C:\Windows\NTDS"
+                NoRebootOnCompletion          = $true
+                SysvolPath                    = "C:\Windows\SYSVOL"
+                Force                         = $true
+                SafeModeAdministratorPassword = $AdminPassword
+            }
+
+            # Promote server to Domain Controller
+            # -----------------------------------------
+            Install-ADDSForest @forestParams
+            # -----------------------------------------
+            # Forest added, Now restart to run DNS set up after
+
+        } -ArgumentList $AdminPassword, $ServerIP, $InterfaceAlias, $DomainName, $NetBIOSName, $NetworkID
+
+        Write-Host "Domain Controller promotion completed" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Domain Controller configuration failed: $_" -ForegroundColor Red
+        Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+        return
+    }
+
+    # Resstart the server, then server to come back online
+    # -----------------------------------------
+    Write-Host "Restarting server, waiting for restart..." -ForegroundColor Yellow
+    try {
+        Invoke-Command -Session $PSSession -ScriptBlock {
+            Restart-Computer -Force
+        } -ErrorAction Stop
+    }
+    catch {
+        # The connection may close because the server is restarting
+        Write-Host "Server restart initiated." -ForegroundColor Yellow
+    }
+    # -----------------------------------------
+    # Remove the old PowerShell session
+    Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
+
+    # Wait for the server to come back online
+    # -----------------------------------------    
+    # Loop to ping every "x" seconds (start-sleep currently set to 20)
+    # $ServerIP = "10.1.1.3" # Already defined at the start of the function
+    $Timeout = 300 # 5 minutes
+    $Timer = [System.Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Seconds 20
+        # $ServerOnline = Test-Connection -ComputerName $ServerIP -Count 1 -Quiet -ErrorAction SilentlyContinue
+        $ServerOnline = Test-Connection `
+            -ComputerName $ServerIP `
+            -Count 1 `
+            -Quiet `
+            -ErrorAction SilentlyContinue
+        if ($ServerOnline) {
+            Write-Host "Server is responding, restart has completed!" -ForegroundColor Green
+            break
+        }
+        Write-Host "Server is still restarting..." -ForegroundColor Yellow
+    } while ($Timer.Elapsed.TotalSeconds -lt $Timeout)
+    $Timer.Stop()
+    if (-not $ServerOnline) {
+        Write-Host "Server did not respond within 5 minutes." -ForegroundColor Red
+        return
+    }
+# END - of function 
+}
+
+
+
+
+
+
+
+
+
 $Credential = Get-Credential -Credential Administrator
 $PSSession = New-PSSession -ComputerName 192.168.20.3 -Credential $Credential
 # Enter-PSSession -session $PSSession
@@ -275,33 +403,6 @@ function Install-DomainController {
         # Remove old PowerShell session
     Remove-PSSession -Session $PSSession -ErrorAction SilentlyContinue
     # -----------------------------------------
-
-    # Wait for server to respond to ping
-    # -----------------------------------------
-    Write-Host "Waiting for server to restart..." -ForegroundColor Yellow
-    $Timeout = 300 # 5 minutes
-    $Timer = [System.Diagnostics.Stopwatch]::StartNew()
-    $ServerOnline = $false
-    do {         
-        # Check every 20 seconds - ping/test-connection 
-        # Single check - 1 count
-        Start-Sleep -Seconds 20 
-        $ServerOnline = Test-Connection `
-            -ComputerName $ServerIP `
-            -Count 1 `
-            -Quiet `
-            -ErrorAction SilentlyContinue
-        if ($ServerOnline) {
-            Write-Host "Server is responding, restart has completed!" -ForegroundColor Green
-            break
-        }
-        Write-Host "Server is still restarting..." -ForegroundColor Yellow
-    } while ($Timer.Elapsed.TotalSeconds -lt $Timeout)
-    $Timer.Stop()
-    if (-not $ServerOnline) {
-        Write-Host "Server did not respond within 5 minutes." -ForegroundColor Red
-        return
-    }
 }
 <#    # -----------------------------------------
 
