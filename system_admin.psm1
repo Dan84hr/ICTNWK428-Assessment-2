@@ -730,8 +730,12 @@ function New-ADUserAccount{
     [string] $newADUserFirstname,
     [string] $newADUserLastname,
     [string] $accountOUName,
-    [string] $newOUDescription
+    [string] $newOUDescription,
+    [System.Security.SecureString] $AccountPassword
     )
+    # Now password is passwrd to funciton, 1 passwrd that is reused for all accounts.
+    # This is no longer a hard coded password, but a single password that is used for all accounts.
+
     $userfullname = "$($newADUserFirstname) $($newADUserLastname)" 
     $samaccountname = "$($newADUserFirstname).$($newADUserLastname)"
 
@@ -756,11 +760,12 @@ function New-ADUserAccount{
             -DisplayName $userfullname `
             -SamAccountName $samaccountname `
             -UserPrincipalName $pricipalname `
-            -AccountPassword (ConvertTo-SecureString "Password1" -AsPlainText -Force) `
+            -AccountPassword $AccountPassword `
             -Path "OU=$accountOUName,$domainDistName" `
             -Enabled $true `
             -ErrorAction Stop
-            # -AccountPassword (ConvertTo-SecureString (Read-Host "please enter password") -AsPlainText -Force) `
+
+#            -AccountPassword (ConvertTo-SecureString "Password1" -AsPlainText -Force) `
 
         if (Test-ADUser -samaccountname $samaccountname) {
             write-host "User accounn for $($userfullname) has been created." -ForegroundColor green
@@ -808,43 +813,67 @@ function New-ADOUFromCSV {
 
 # Import CSV file containing new AD User details
 # -----------------------------------------
+
+# Import CSV file containing new AD User details
+# -----------------------------------------
 function New-ADUserFromCSV 
 {
     param(
         [string]$CSVPath = "C:\Powershell\CSV\adusers.csv"
     )
-    Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
     # Import CSV file
     $AllADUsersToBeAdded = @(
-                        Import-Csv -LiteralPath $CSVPath -ErrorAction Stop
-                    )
+        Import-Csv -LiteralPath $CSVPath -ErrorAction Stop
+    )
     # Establish remote PowerShell session
     $Credential = Get-Credential -Credential Administrator
     $PSSession = New-PSSession `
         -ComputerName 10.1.1.3 `
         -Credential $Credential
-    # Check / Copy SystemAdmin module on/to remote server
-    Add-SystemAdminModule -PSSession $PSSession
-    # Create AD user accounts on domain controller
-    Invoke-Command -Session $PSSession `
-        -ArgumentList (,$AllADUsersToBeAdded) `
-        -ScriptBlock {
-        param($AllADUsersToBeAdded)
-        # Import required modules
-        Import-Module ActiveDirectory
-        Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
-        # Create AD user accounts
-        foreach ($ADUser in $AllADUsersToBeAdded) {
-            New-ADUserAccount `
-                -newADUserFirstname $ADUser.Firstname `
-                -newADUserLastname $ADUser.Surname `
-                -accountOUName $ADUser.OU `
-                -newOUDescription $ADUser.Description
+    try {
+        # Check / Copy SystemAdmin module on/to remote server
+        Add-SystemAdminModule -PSSession $PSSession
+
+        # Create AD user accounts on domain controller
+        Invoke-Command -Session $PSSession `
+            -ArgumentList (,$AllADUsersToBeAdded) `
+            -ScriptBlock {
+            param($AllADUsersToBeAdded)
+
+            # Get the password that is to be used to create accounts. This is a single password for all accounts
+            # the password could update to use a different password for each account, if required.
+            $AccountPassword = (ConvertTo-SecureString (Read-Host "Please enter New Account(S) password: ") -AsPlainText -Force)
+            # This used to be a hard coded password - This is more secure
+            # Had issues with defining this before the invoke and passing thru, it would bind with the hashtable 
+            # - Create inside the remote session and then pass to the function that creates the account(s).
+
+            # Import required modules
+            Import-Module ActiveDirectory
+            Import-Module "C:\Powershell\PSModules\SystemAdmin\system_admin.psm1" -Force
+
+            # Create AD user accounts
+            foreach ($ADUser in $AllADUsersToBeAdded) {
+                New-ADUserAccount `
+                    -newADUserFirstname $ADUser.Firstname `
+                    -newADUserLastname $ADUser.Surname `
+                    -accountOUName $ADUser.OU `
+                    -newOUDescription $ADUser.Description `
+                    -accountPassword $AccountPassword
+            }
         }
     }
-    # Close remote PowerShell session
-    Remove-PSSession -Session $PSSession
+    Catch {
+        Write-Host "An error occurred with AD Account(S) Creation: $($_.Exception.Message)" -ForegroundColor Red
+    }
+    # Always remove the PSSession in the finally block to ensure it is closed even if an error occurs
+    finally {
+        # Always close remote PowerShell session
+        if ($PSSession) {
+            Remove-PSSession -Session $PSSession
+        }
+    }
 }
+
 
 #------------------------------------------------------------------------------------------------------------------------------------
 #------------------------------------------------------------------------------------------------------------------------------------
